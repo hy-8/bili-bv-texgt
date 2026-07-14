@@ -1,0 +1,145 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from web_app import QueueTask, SequentialQueue, create_app
+
+
+class SequentialQueueTest(unittest.TestCase):
+    def setUp(self):
+        self.queue = SequentialQueue(start_worker=False)
+
+    def test_adds_supported_sources_in_input_order(self):
+        bili = self.queue.add("BV1xx411c7mD")
+        wechat = self.queue.add("https://mp.weixin.qq.com/s/example")
+        douyin = self.queue.add("复制打开抖音 https://v.douyin.com/example/")
+
+        self.assertEqual([task.source for task in self.queue.tasks], ["bilibili", "wechat", "douyin"])
+        self.assertEqual(bili.status, "waiting")
+        self.assertEqual(wechat.source_name, "公众号")
+        self.assertEqual(douyin.source_name, "抖音")
+
+    def test_rejects_unknown_input(self):
+        with self.assertRaisesRegex(ValueError, "暂不支持"):
+            self.queue.add("https://example.com/not-supported")
+
+    def test_moves_and_reorders_waiting_tasks(self):
+        first = self.queue.add("BV1xx411c7mD")
+        second = self.queue.add("BV1xx411c7mE")
+        third = self.queue.add("BV1xx411c7mF")
+
+        self.queue.move(third.id, "up")
+        self.assertEqual([task.id for task in self.queue.tasks], [first.id, third.id, second.id])
+
+        self.queue.reorder(second.id, first.id)
+        self.assertEqual([task.id for task in self.queue.tasks], [second.id, first.id, third.id])
+
+    def test_running_task_cannot_be_moved_or_removed(self):
+        task = self.queue.add("BV1xx411c7mD")
+        task.status = "running"
+
+        with self.assertRaisesRegex(ValueError, "只能调整"):
+            self.queue.move(task.id, "down")
+        with self.assertRaisesRegex(ValueError, "不能移除"):
+            self.queue.remove(task.id)
+
+    def test_progress_parser_maps_download_and_transcription(self):
+        task = QueueTask(id="task", value="BV1xx411c7mD", source="bilibili", source_name="B站")
+
+        self.queue._update_progress(task, "下载进度: 50.0% | 速度: 2MiB/s")
+        self.assertEqual(task.stage, "下载视频")
+        self.assertGreaterEqual(task.progress, 34)
+
+        self.queue._update_progress(task, "[转录] 3/4: 3.mp3")
+        self.assertEqual(task.stage, "Whisper 转写 3/4")
+        self.assertGreaterEqual(task.progress, 88)
+
+    def test_task_subprocess_collects_new_text_result(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            output_dir = root / "outputs"
+            output_dir.mkdir()
+            output_path = output_dir / "BV1xx411c7mD.txt"
+            script = root / "fake_main.py"
+            script.write_text(
+                "from pathlib import Path\n"
+                "print('[步骤 1/4] 获取视频信息...', flush=True)\n"
+                "print('[转录] 1/1: 1.mp3', flush=True)\n"
+                f"Path({str(output_path)!r}).write_text('测试语音文案', encoding='utf-8')\n"
+                "print('文案已保存到: result', flush=True)\n",
+                encoding="utf-8",
+            )
+            task = QueueTask(
+                id="task",
+                value="BV1xx411c7mD",
+                source="bilibili",
+                source_name="B站",
+                status="running",
+            )
+
+            with patch("web_app.MAIN_SCRIPT", script), patch.object(
+                self.queue, "_source_output_root", return_value=output_dir
+            ):
+                self.queue._run_task(task)
+
+            self.assertEqual(task.status, "completed")
+            self.assertEqual(task.progress, 100)
+            self.assertEqual(task.result_content, "测试语音文案")
+            self.assertEqual(task.result_name, output_path.name)
+
+
+class WebApiTest(unittest.TestCase):
+    def setUp(self):
+        self.queue = SequentialQueue(start_worker=False)
+        self.app = create_app(self.queue)
+        self.app.config.update(TESTING=True)
+        self.client = self.app.test_client()
+
+    def test_index_and_initial_state(self):
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("文案提取工作台", response.get_data(as_text=True))
+        response.close()
+
+        asset = self.client.get("/assets/app.js")
+        self.assertEqual(asset.status_code, 200)
+        asset.close()
+
+        state = self.client.get("/api/state").get_json()
+        self.assertFalse(state["enabled"])
+        self.assertEqual(state["tasks"], [])
+
+    def test_add_start_pause_and_clear_tasks(self):
+        response = self.client.post("/api/tasks", json={"value": "BV1xx411c7mD"})
+        self.assertEqual(response.status_code, 201)
+        task_id = response.get_json()["task"]["id"]
+
+        state = self.client.post("/api/queue/start").get_json()
+        self.assertTrue(state["enabled"])
+        state = self.client.post("/api/queue/pause").get_json()
+        self.assertFalse(state["enabled"])
+
+        response = self.client.delete(f"/api/tasks/{task_id}")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["tasks"], [])
+
+    def test_invalid_source_returns_readable_error(self):
+        response = self.client.post("/api/tasks", json={"value": "https://example.com"})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("暂不支持", response.get_json()["error"])
+
+    def test_reorder_api_updates_queue(self):
+        first = self.client.post("/api/tasks", json={"value": "BV1xx411c7mD"}).get_json()["task"]
+        second = self.client.post("/api/tasks", json={"value": "BV1xx411c7mE"}).get_json()["task"]
+
+        response = self.client.post(
+            "/api/tasks/reorder",
+            json={"task_id": second["id"], "target_id": first["id"]},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([item["id"] for item in response.get_json()["tasks"]], [second["id"], first["id"]])
+
+
+if __name__ == "__main__":
+    unittest.main()

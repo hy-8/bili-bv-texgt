@@ -3,6 +3,11 @@
 ```text
 bili2text-new/
 ├── main.py                      # 统一命令行与交互入口
+├── web_app.py                   # 本地网页服务与单任务顺序队列
+├── web/                         # 简洁网页工作台
+│   ├── index.html               # 输入、队列、进度与结果区域
+│   ├── styles.css               # 响应式界面样式
+│   └── app.js                   # 队列交互、排序、轮询与结果预览
 ├── source_detector.py           # B站 / 公众号 / 抖音来源识别
 ├── config.py                    # 配置与输出目录
 ├── config.env                   # 本地配置和密钥（不提交）
@@ -20,7 +25,7 @@ bili2text-new/
 │
 ├── tests/                       # 离线解析与来源路由测试
 ├── requirements.txt
-├── start.bat                    # Windows 一键入口
+├── start.bat                    # Windows 一键网页入口（加 cli 进入命令行）
 ├── export_cookies.bat           # B站 Cookie 辅助脚本
 │
 ├── downloads/                   # 下载和处理中间文件（不提交）
@@ -52,3 +57,9 @@ bili2text-new/
 4. 存在的本地文件路径进入本地视频流程。
 
 抖音默认从公开分享页取得 MP4 直链并下载，然后复用现有 ffmpeg + faster-whisper 流程提取视频中实际说出的内容。发布标题只作为元信息，不会冒充语音文案。
+
+## 网页队列逻辑
+
+`web_app.py` 只启动一个后台 worker。网页可以连续加入、移动、拖动或删除等待任务，但 worker 每次只会为一个任务启动独立的 `main.py` 子进程。当前任务结束并释放模型进程后，才会开始下一项，避免多个 Whisper 任务同时占用显存。
+
+网页通过 `/api/state` 获取当前状态，并在任务结束后读取新生成的 TXT、Markdown 或 JSON 文件。B站结果直接读取 `outputs/`，公众号与抖音分别读取 `outputs/公众号/` 和 `outputs/抖音/`。
