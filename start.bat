@@ -1,10 +1,10 @@
 @echo off
 chcp 65001 >nul 2>&1
-title bili2text-new
+title bili2text-new - 多来源文案提取
 cd /d "%~dp0"
 
 echo ========================================
-echo   bili2text-new - B站视频文案提取工具
+echo   bili2text-new - B站 / 公众号 / 抖音文案提取
 echo ========================================
 echo.
 

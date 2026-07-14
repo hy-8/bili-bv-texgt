@@ -14,12 +14,16 @@ DEFAULT_CONFIG = {
     "VIDEO_DIR": os.path.join(BASE_DIR, "downloads", "video"),
     "AUDIO_DIR": os.path.join(BASE_DIR, "downloads", "audio"),
     "OUTPUT_DIR": os.path.join(BASE_DIR, "outputs"),
+    "WECHAT_OUTPUT_DIR": os.path.join(BASE_DIR, "outputs", "公众号"),
+    "DOUYIN_OUTPUT_DIR": os.path.join(BASE_DIR, "outputs", "抖音"),
     "TEMP_DIR": os.path.join(BASE_DIR, "downloads", "temp"),
     "WHISPER_MODEL": "medium",
     "WHISPER_DEVICE": "auto",
     "WHISPER_COMPUTE_TYPE": "auto",
     "SLICE_LENGTH": "45",
     "BILIBILI_COOKIE": "",
+    "DOUYIN_COOKIE": "",
+    "DOUYIN_BROWSER_COOKIES": "",
 }
 
 _config = None
@@ -57,8 +61,14 @@ def get_config() -> dict:
     file_config = _parse_env_file(env_path)
     _config.update(file_config)
 
+    # 未单独配置时，两个分类目录跟随 OUTPUT_DIR。
+    if "WECHAT_OUTPUT_DIR" not in file_config:
+        _config["WECHAT_OUTPUT_DIR"] = os.path.join(_config["OUTPUT_DIR"], "公众号")
+    if "DOUYIN_OUTPUT_DIR" not in file_config:
+        _config["DOUYIN_OUTPUT_DIR"] = os.path.join(_config["OUTPUT_DIR"], "抖音")
+
     # 确保目录存在
-    for key in ("VIDEO_DIR", "AUDIO_DIR", "OUTPUT_DIR", "TEMP_DIR"):
+    for key in ("VIDEO_DIR", "AUDIO_DIR", "OUTPUT_DIR", "WECHAT_OUTPUT_DIR", "DOUYIN_OUTPUT_DIR", "TEMP_DIR"):
         os.makedirs(_config[key], exist_ok=True)
 
     # 类型转换

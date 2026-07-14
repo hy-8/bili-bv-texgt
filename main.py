@@ -16,8 +16,22 @@ import json
 import os
 import sys
 import time
+from pathlib import Path
+from types import SimpleNamespace
 
 from config import get_config, reset_config
+from source_detector import detect_source, extract_first_url
+
+
+def _configure_console() -> None:
+    """Windows 非 UTF-8 终端遇到 emoji 时用替代字符显示，避免流程崩溃。"""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure:
+            reconfigure(errors="replace")
+
+
+_configure_console()
 
 
 def check_ffmpeg():
@@ -148,6 +162,66 @@ def cmd_local(args):
     except Exception as e:
         print(f"[错误] {e}")
         sys.exit(1)
+
+
+def cmd_wechat(args):
+    """提取微信公众号正文、元信息与图片信息。"""
+    from wechat_article_extractor import main as wechat_main
+
+    config = get_config()
+    url = extract_first_url(args.bv) or args.bv
+    command = [
+        url,
+        "--out-dir", str(config["WECHAT_OUTPUT_DIR"]),
+        "--analyze-images", getattr(args, "analyze_images", "auto"),
+        "--max-images", str(getattr(args, "max_images", 20)),
+        "--image-input", getattr(args, "image_input", "url"),
+    ]
+    if getattr(args, "download_images", False):
+        command.append("--download-images")
+    if getattr(args, "save_raw_html", False):
+        command.append("--save-raw-html")
+
+    print("[公众号] 正在提取正文和图片信息...")
+    return wechat_main(command)
+
+
+def cmd_douyin(args):
+    """优先直读抖音发布文案，必要时下载视频进行语音转写。"""
+    from douyin_extractor import extract_douyin
+
+    config = get_config()
+    result = extract_douyin(
+        args.bv,
+        out_dir=Path(config["DOUYIN_OUTPUT_DIR"]),
+        video_root=Path(config["VIDEO_DIR"]),
+        mode=getattr(args, "douyin_mode", "auto"),
+        model=getattr(args, "model", None),
+        prompt=getattr(args, "prompt", None),
+    )
+    print(f"\n{'='*50}")
+    print(f"抖音文案已保存到: {result.text_path}")
+    print(f"结构化信息已保存到: {result.json_path}")
+    if result.video_dir:
+        print(f"视频已保存到: {result.video_dir}")
+    for warning in result.warnings:
+        print(f"[提示] {warning}")
+    print(f"{'='*50}")
+    return result
+
+
+def _dispatch_web_source(args) -> bool:
+    """统一入口路由公众号和抖音；B站继续走原流程。"""
+    source = detect_source(args.bv or "")
+    if source == "wechat":
+        cmd_wechat(args)
+        return True
+    if source == "douyin":
+        cmd_douyin(args)
+        return True
+    if source == "unknown" and extract_first_url(args.bv or ""):
+        raise ValueError("暂不支持这个链接。目前支持 B站、微信公众号和抖音链接。")
+    return False
 
 
 def cmd_full(args):
@@ -324,7 +398,7 @@ def _unique_paths(paths: list) -> list:
 
 def main():
     parser = argparse.ArgumentParser(
-        description="bili2text-new - B站视频下载与文案提取工具",
+        description="bili2text-new - B站、公众号、抖音统一文案提取工具",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 示例:
@@ -338,10 +412,13 @@ def main():
   python main.py --transcribe ./downloads/video/BVxxx  # 仅转录
   python main.py --local "C:/videos/my_video.mp4"       # 处理本地视频
   python main.py --local video.mp4 --lang ja            # 日语视频翻译
+  python main.py "https://mp.weixin.qq.com/s/..."       # 提取公众号正文和图片
+  python main.py "https://v.douyin.com/..."             # 提取抖音发布文案
+  python main.py "抖音分享口令 https://v.douyin.com/..." --douyin-mode transcribe
         """,
     )
 
-    parser.add_argument("bv", nargs="?", help="BV号或B站视频链接")
+    parser.add_argument("bv", nargs="?", help="BV号、B站/公众号/抖音链接、抖音分享口令")
     parser.add_argument("--info", action="store_true", help="仅查看视频信息")
     parser.add_argument("--download", action="store_true", help="仅下载视频（不转录）")
     parser.add_argument("--transcribe", metavar="VIDEO_DIR", help="仅转录指定目录的视频")
@@ -352,6 +429,22 @@ def main():
     parser.add_argument("--model", type=str, help="Whisper 模型大小 (tiny/small/medium/large)")
     parser.add_argument("--prompt", type=str, help="Whisper 转录提示词")
     parser.add_argument("--check", action="store_true", help="检查环境依赖")
+    parser.add_argument(
+        "--douyin-mode",
+        choices=("auto", "caption", "transcribe"),
+        default="auto",
+        help="抖音处理方式：auto=优先发布文案，缺失时转写；caption=从不下载；transcribe=强制语音转写",
+    )
+    parser.add_argument(
+        "--analyze-images",
+        choices=("auto", "always", "never"),
+        default="auto",
+        help="公众号图片分析：有 MiniMax Key 时自动分析，或强制/关闭",
+    )
+    parser.add_argument("--max-images", type=int, default=20, help="公众号最多分析的图片数")
+    parser.add_argument("--download-images", action="store_true", help="公众号图片下载到本次文章目录")
+    parser.add_argument("--save-raw-html", action="store_true", help="保存公众号原始 HTML")
+    parser.add_argument("--image-input", choices=("url", "data-url"), default="url", help="公众号图片传给模型的方式")
 
     args = parser.parse_args()
 
@@ -371,7 +464,22 @@ def main():
             print(f"  yt-dlp: OK ({yt_dlp.version.__version__})")
         except ImportError:
             print("  yt-dlp: NOT FOUND")
+        try:
+            import requests
+            import bs4
+            print(f"  公众号/抖音网页解析: OK (requests {requests.__version__}, beautifulsoup4 {bs4.__version__})")
+        except ImportError:
+            print("  公众号/抖音网页解析: NOT FOUND")
         return
+
+    # 公众号和抖音链接先路由到各自流程，B站逻辑保持不变。
+    if args.bv:
+        try:
+            if _dispatch_web_source(args):
+                return
+        except Exception as exc:
+            print(f"[错误] {exc}")
+            sys.exit(1)
 
     # 查看信息
     if args.info:
@@ -421,17 +529,12 @@ def main():
 
 
 def interactive_mode():
-    """交互式模式（支持连续处理多个BV号，也支持本地视频路径）"""
+    """交互式模式：自动识别 B站、公众号、抖音与本地视频。"""
     print("=" * 50)
-    print("  bili2text-new - B站视频下载与文案提取")
-    print("  支持: BV号 / B站链接 / 本地视频路径")
+    print("  bili2text-new - 多来源文案提取")
+    print("  支持: B站 / 微信公众号 / 抖音 / 本地视频")
     print("  输入 q 退出")
     print("=" * 50)
-
-    # 检查 ffmpeg
-    if not check_ffmpeg():
-        print("\n请先安装 ffmpeg 后再运行！")
-        sys.exit(1)
 
     # 预加载依赖
     from downloader import get_video_info, download_video, download_all_pages
@@ -444,7 +547,7 @@ def interactive_mode():
     cached_model = None  # 缓存已加载的模型名，避免重复加载
 
     while True:
-        user_input = input("\n请输入BV号/链接/本地视频路径（输入 q 退出）: ").strip()
+        user_input = input("\n请输入链接、BV号或本地视频路径（输入 q 退出）: ").strip()
         if not user_input:
             print("[错误] 输入不能为空")
             continue
@@ -455,6 +558,9 @@ def interactive_mode():
         # 检测是否为本地文件路径（先去引号）
         cleaned = user_input.strip('"').strip("'")
         if os.path.isfile(cleaned):
+            if not check_ffmpeg():
+                print("\n本地视频转写需要先安装 ffmpeg。")
+                continue
             _interactive_local(cleaned, cached_model)
             continue
 
@@ -462,6 +568,28 @@ def interactive_mode():
         has_drive = len(cleaned) >= 2 and cleaned[0].isalpha() and cleaned[1] == ":"
         if has_drive or cleaned.startswith("\\"):
             print(f"[错误] 文件不存在: {cleaned}")
+            continue
+
+        source = detect_source(user_input)
+        if source in {"wechat", "douyin"}:
+            source_args = SimpleNamespace(
+                bv=user_input,
+                analyze_images="auto",
+                max_images=20,
+                image_input="url",
+                download_images=False,
+                save_raw_html=False,
+                douyin_mode="auto",
+                model=None,
+                prompt=None,
+            )
+            try:
+                _dispatch_web_source(source_args)
+            except Exception as exc:
+                print(f"[错误] {exc}")
+            continue
+        if source == "unknown" and extract_first_url(user_input):
+            print("[错误] 暂不支持这个链接。目前支持 B站、微信公众号和抖音链接。")
             continue
 
         # 以下为 BV 号 / B站链接流程
@@ -514,6 +642,10 @@ def interactive_mode():
         # 没有字幕或用户选择下载视频
         if not sub_data["has_subtitle"]:
             print(f"  [字幕] 该视频没有字幕，需要下载视频进行语音识别")
+
+        if not check_ffmpeg():
+            print("\n下载合并和语音转写需要先安装 ffmpeg。")
+            continue
 
         # 选择分P
         pages = None
