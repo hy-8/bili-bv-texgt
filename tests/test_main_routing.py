@@ -1,0 +1,30 @@
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from main import _dispatch_web_source, cmd_local
+
+
+class MainRoutingTest(unittest.TestCase):
+    @patch("main.cmd_douyin")
+    def test_dispatches_douyin_share_text(self, mock_douyin):
+        args = SimpleNamespace(bv="复制打开抖音 https://v.douyin.com/example/")
+        self.assertTrue(_dispatch_web_source(args))
+        mock_douyin.assert_called_once_with(args)
+
+    def test_local_video_command_still_runs_original_pipeline(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            video = Path(temp_dir) / "sample.mp4"
+            output = Path(temp_dir) / "sample.txt"
+            video.write_bytes(b"test")
+            output.write_text("本地视频转写结果", encoding="utf-8")
+            args = SimpleNamespace(local=str(video), model="tiny", lang="zh")
+            with patch("local_video.process_local_video", return_value=str(output)) as process:
+                cmd_local(args)
+            process.assert_called_once_with(str(video), model_name="tiny", language="zh")
+
+
+if __name__ == "__main__":
+    unittest.main()

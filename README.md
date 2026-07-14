@@ -1,253 +1,203 @@
-# bili2text-new 📺
+# bili2text-new 📺📝
 
-B站视频下载与文案提取工具 — 输入BV号，自动下载视频并转写为文字文案。
+一个入口处理多种内容来源：输入 B站、微信公众号或抖音链接，自动识别来源并提取可阅读文案；也可以转写本地视频。
 
-## 功能特性
+## 支持内容
 
-- 🎥 **视频下载** — 基于 yt-dlp，稳定可靠，支持多P分段下载
-- 📝 **字幕直取** — 有CC/AI字幕的视频可直接获取文案，无需下载和识别
-- 🎵 **音频提取** — ffmpeg 自动从视频中提取音频
-- ✂️ **音频分割** — 长音频按时长切片，逐段转录
-- 🤖 **语音转文字** — faster-whisper 离线识别，支持 GPU 加速
-- 💾 **自动保存** — 转录结果自动保存为文本文件
+| 来源 | 默认处理方式 | 文案输出位置 |
+| --- | --- | --- |
+| B站 | 有字幕时直接取字幕；无字幕时下载视频并用 faster-whisper 转写 | `outputs/` |
+| 微信公众号 | 提取正文、作者、发布时间、摘要和图片列表；有 MiniMax Key 时可分析图片信息 | `outputs/公众号/` |
+| 抖音 | 优先读取发布者填写的原始文案，不下载视频；文案缺失时才尝试下载和语音转写 | `outputs/抖音/` |
+| 本地视频 | 提取音频并用 faster-whisper 转写，日语/英语可翻译为中文 | `outputs/` |
 
-## 对比原版
+所有下载的视频都放在 `downloads/video/`。抖音视频位于其下的 `抖音/` 子目录，不会混入最终文案目录。
 
-| 特性 | bili2text (原版) | bili2text-new |
-|------|-----------------|---------------|
-| 下载工具 | you-get（经常失效） | yt-dlp（活跃维护） |
-| 语音识别 | openai-whisper（需 PyTorch，体积大） | faster-whisper（轻量快速） |
-| 字幕直取 | ❌ | ✅ B站API直接获取 |
-| 多P分段 | ❌ | ✅ 支持 |
-| GPU 加速 | 需完整 CUDA Toolkit | pip 安装 nvidia 包即可 |
-| 依赖数量 | 40+ | 2 核心包 + ffmpeg |
+## 功能特点
 
-## 快速开始
+- 一个入口：运行 `python main.py`，直接粘贴 BV号、文章链接、抖音分享口令或本地视频路径。
+- 自动判断来源，不需要分别记住多个脚本。
+- B站支持字幕直取、多P下载、音频分割和 GPU 加速转写。
+- 公众号支持正文结构、图片 URL/Alt 信息、图片下载和可选的 MiniMax 图片理解。
+- 抖音采用“网页/元数据直读 + 下载转写兜底”，视频无法下载时仍有机会取得发布文案。
+- `.txt` 适合直接阅读，公众号与抖音同时保留 `.json` 结构化信息。
 
-### 1. 安装前置
+## 安装
 
-- **Python 3.10+**
-- **ffmpeg**（必须）
+需要 Python 3.10+ 与 ffmpeg。公众号和抖音的纯网页文案提取不依赖 ffmpeg；视频下载、合并或语音转写需要它。
 
-安装 ffmpeg：
+```powershell
+git clone https://github.com/hy-8/bili-bv-texgt.git
+cd bili-bv-texgt
 
-```bash
-# Windows（推荐 scoop）
-scoop install ffmpeg
-# 或 winget
-winget install ffmpeg
-
-# macOS
-brew install ffmpeg
-
-# Linux
-sudo apt install ffmpeg
-```
-
-### 2. 克隆并安装
-
-```bash
-git clone https://gitee.com/sheng-20/bili-text.git
-cd bili-text
-
-# 创建虚拟环境
 python -m venv .env
-
-# 激活虚拟环境
-# Windows:
 .env\Scripts\activate
-# macOS/Linux:
-source .env/bin/activate
-
-# 安装依赖
 pip install -r requirements.txt
 ```
 
-### 3. 运行
+Windows 安装 ffmpeg：
 
-**Windows 一键启动：** 双击 `start.bat`
-
-**或手动运行：**
-
-```bash
-python main.py
+```powershell
+winget install ffmpeg
+# 或：scoop install ffmpeg
 ```
 
-## 使用方法
+## 使用
 
 ### 交互模式（推荐）
 
-```bash
+双击 `start.bat`，或运行：
+
+```powershell
 python main.py
 ```
 
-按提示输入BV号或链接即可。程序会自动：
-1. 检查视频是否有字幕（有则直接获取，无需下载）
-2. 无字幕则下载视频 → 提取音频 → 语音识别
+然后粘贴以下任意内容：
 
-### 命令行模式
+- `BV1xx411c7mD` 或完整 B站链接
+- `https://mp.weixin.qq.com/s/...`
+- 抖音 App 复制出的整段分享口令（程序会自动取出其中的链接）
+- 本地视频绝对路径
 
-```bash
-# 完整流程：下载 → 转录
+### 直接命令
+
+```powershell
+# B站：字幕优先，必要时下载转写
 python main.py BV1xx411c7mD
 
-# 直接获取字幕（不下载视频，速度最快）
-python main.py --subtitle BV1xx411c7mD
+# 微信公众号：正文 + 图片列表
+python main.py "https://mp.weixin.qq.com/s/..."
 
-# 查看视频信息
-python main.py --info BV1xx411c7mD
+# 公众号：下载图片，并在配置了 MiniMax 时分析图片
+python main.py "https://mp.weixin.qq.com/s/..." --download-images --image-input data-url
 
-# 只下载视频，不转录
-python main.py --download BV1xx411c7mD
+# 公众号：只提正文和图片列表，不调用模型
+python main.py "https://mp.weixin.qq.com/s/..." --analyze-images never
 
-# 下载指定分P
-python main.py BV1xx411c7mD --page 1
-python main.py BV1xx411c7mD --page 1-3
-python main.py BV1xx411c7mD --page 1,3,5
+# 抖音：优先读发布文案；仅当文案为空时才下载转写
+python main.py "https://v.douyin.com/..."
 
-# 使用 medium 模型（更准确）
-python main.py BV1xx411c7mD --model medium
+# 抖音：只读发布文案，绝不下载视频
+python main.py "https://v.douyin.com/..." --douyin-mode caption
 
-# 转录已有视频目录
-python main.py --transcribe downloads/video/BV1xx411c7mD
+# 抖音：强制下载并把视频语音转成文字
+python main.py "https://v.douyin.com/..." --douyin-mode transcribe --model medium
 
-# 自定义提示词
-python main.py BV1xx411c7mD --prompt "以下是关于机器学习的中文演讲。"
+# 本地视频
+python main.py --local "D:/videos/example.mp4"
 
-# 检查环境依赖
+# 环境检查
 python main.py --check
+```
+
+### 其他 B站参数
+
+```powershell
+python main.py --subtitle BV1xx411c7mD
+python main.py --info BV1xx411c7mD
+python main.py --download BV1xx411c7mD
+python main.py BV1xx411c7mD --page 1-3
+python main.py BV1xx411c7mD --prompt "以下是关于机器学习的中文演讲。"
+```
+
+## 输出结构
+
+```text
+bili2text-new/
+├── outputs/
+│   ├── BVxxxxxxxxxx.txt             # B站文案
+│   ├── 本地视频名.txt                # 本地视频文案
+│   ├── 公众号/
+│   │   └── 时间_文章标题/
+│   │       ├── article.md           # 正文、元信息和图片信息
+│   │       ├── article.json         # 结构化结果
+│   │       └── images/              # 使用 --download-images 时生成
+│   └── 抖音/
+│       ├── 时间_视频文案_ID.txt      # 发布文案，可附带语音转写
+│       └── 时间_视频文案_ID.json     # 结构化元信息
+└── downloads/
+    ├── video/
+    │   ├── BVxxxxxxxxxx/
+    │   └── 抖音/视频ID/
+    ├── audio/
+    └── temp/
 ```
 
 ## 配置
 
-编辑 `config.env` 文件自定义配置：
+复制 `config.env.example` 为 `config.env`。`config.env` 可能包含密钥和 Cookie，已被 Git 忽略。
 
 ```env
-# Whisper 模型大小 (tiny/small/medium/large)
-WHISPER_MODEL=small
-
-# 计算设备 (auto/cpu/cuda)
+WHISPER_MODEL=medium
 WHISPER_DEVICE=auto
-
-# 计算精度 (auto/float16/int8)
 WHISPER_COMPUTE_TYPE=auto
-
-# 音频分割长度（秒）
 SLICE_LENGTH=45
 
-# B站 Cookie（可选，用于下载更高清视频）
-# BILIBILI_COOKIE=SESSDATA=你的值
+# B站可选
+# BILIBILI_COOKIE=your_cookie_here
+
+# 公众号图片分析可选；不填仍能提正文和图片链接
+# MINIMAX_API_KEY=sk-your_key_here
+MINIMAX_BASE_URL=https://api.minimax.chat/v1
+MINIMAX_MODEL=MiniMax-M3
+
+# 抖音可选；遇到登录/风控时使用
+# DOUYIN_BROWSER_COOKIES=chrome
+# DOUYIN_COOKIE=your_cookie_here
 ```
 
-### Whisper 模型选择
+### Cookie 文件
 
-| 模型 | 参数量 | 速度 | 中文准确度 | 显存需求 |
-|------|--------|------|-----------|----------|
-| tiny | 39M | ⚡⚡⚡⚡ | ★★ | ~1GB |
-| small | 244M | ⚡⚡⚡ | ★★★★ | ~2GB |
-| medium | 769M | ⚡⚡ | ★★★★★ | ~5GB |
-| large | 1550M | ⚡ | ★★★★★+ | ~10GB |
+- B站：把 Netscape 格式 Cookie 保存为项目根目录的 `cookies.txt`。
+- 抖音：优先保存为 `douyin_cookies.txt`；没有该文件时也会尝试共用 `cookies.txt`。
+- 两个文件都不会被提交到 Git。
 
-**推荐：** 日常用 `small`，追求准确度用 `medium`，`tiny` 仅用于快速测试。
+## 抖音为什么可能不需要下载
 
-## GPU 加速
+抖音链接通常同时包含两类文字：
 
-程序会自动检测 NVIDIA GPU 并使用 CUDA 加速，无需手动安装 CUDA Toolkit。
+1. 发布者填写的标题/描述，即“发布文案”；
+2. 视频画面或语音中的内容。
 
-如需 GPU 支持，安装额外的 nvidia 包：
+默认 `auto` 模式先通过分享落地页和 yt-dlp 元数据读取第 1 类，因此视频受限或不可下载时仍可能成功。只有发布文案为空时才尝试下载并做语音转写。若页面和元数据也被登录验证或风控拦截，就需要登录 Cookie；若目标是第 2 类内容，则使用 `--douyin-mode transcribe`，此时必须能下载视频。
 
-```bash
+## Whisper 模型建议
+
+| 模型 | 速度 | 中文准确度 | 典型显存 |
+| --- | --- | --- | --- |
+| tiny | 最快 | 较低 | ~1GB |
+| small | 快 | 较好 | ~2GB |
+| medium | 中等 | 很好 | ~5GB |
+| large | 慢 | 最好 | ~10GB |
+
+GPU 可选依赖：
+
+```powershell
 pip install nvidia-cublas-cu12 nvidia-cudnn-cu12
-```
-
-程序会在启动时自动：
-1. 检测 pip 安装的 NVIDIA CUDA 库
-2. 将 DLL 路径加入搜索路径
-3. 如果 CUDA 加载失败，自动回退到 CPU 模式
-
-## Cookie 导出
-
-部分高清视频需要登录才能下载。导出 Cookie 的方法：
-
-### 方法一：浏览器插件（推荐）
-
-1. 安装 Chrome 插件 [Get cookies.txt LOCALLY](https://chromewebstore.google.com/detail/get-cookiestxt-locally/cclelndahbckbenkjhflpdbgdldlbecc)
-2. 打开 bilibili.com 并登录
-3. 点击插件图标，导出 cookies
-4. 保存为 `cookies.txt` 放到项目根目录
-
-### 方法二：辅助脚本
-
-双击 `export_cookies.bat`，会尝试从浏览器自动提取 Cookie。
-
-### 方法三：手动填写
-
-1. 打开 bilibili.com 并登录
-2. 按 F12 → Application → Cookies → `https://www.bilibili.com`
-3. 找到 `SESSDATA` 的值
-4. 填入 `config.env`：`BILIBILI_COOKIE=SESSDATA=你的值`
-
-**优先级：** `cookies.txt` 文件 > `config.env` 中的 `BILIBILI_COOKIE`
-
-## 项目结构
-
-详细结构说明见 [STRUCTURE.md](STRUCTURE.md)。
-
-```
-bili2text-new/
-├── main.py                 # 主程序入口
-├── config.py               # 配置加载
-├── config.env              # 用户配置
-├── downloader.py           # 视频下载 (yt-dlp)
-├── audio_processor.py      # 音频处理 (ffmpeg)
-├── transcriber.py          # 语音识别 (faster-whisper)
-├── subtitle_fetcher.py     # 字幕获取 (B站API)
-├── requirements.txt        # 依赖列表
-├── start.bat               # Windows 启动脚本
-├── export_cookies.bat      # Cookie 导出脚本
-├── downloads/              # 下载目录
-│   ├── video/              #   视频文件
-│   ├── audio/              #   提取的音频
-│   └── temp/               #   临时切片
-├── models/                 # Whisper 模型缓存
-└── outputs/                # 文案输出
 ```
 
 ## 常见问题
 
-### 下载失败，提示需要会员？
+### 抖音读取或下载失败
 
-需要导出浏览器 Cookie 后重试，参见上方 [Cookie 导出](#cookie-导出) 部分。
+先在浏览器中确认链接可以打开，再导出登录后的 Cookie 为 `douyin_cookies.txt`。也可在 `config.env` 中设置 `DOUYIN_BROWSER_COOKIES=chrome`，但浏览器占用 Cookie 数据库时自动读取可能失败，手动导出通常更稳定。
 
-### RuntimeError: Library cublas64_12.dll is not found？
+### 公众号网页限制自动访问
 
-这是 CUDA DLL 路径问题。确保安装了 `nvidia-cublas-cu12` 和 `nvidia-cudnn-cu12`：
+微信可能返回访问验证页。换到能正常打开文章的网络环境后重试；图片分析不是正文提取的必需条件，缺少 MiniMax Key 时仍会输出正文和图片链接。
 
-```bash
-pip install nvidia-cublas-cu12 nvidia-cudnn-cu12
-```
+### `cublas64_12.dll` 找不到
 
-程序已内置自动回退机制，CUDA 加载失败会自动切换到 CPU 模式。
+安装上面的 NVIDIA 依赖；如果 CUDA 加载失败，程序会自动回退到 CPU。
 
-### 转录速度太慢？
+### ffmpeg 找不到
 
-- 有 NVIDIA GPU 的确保安装了 nvidia 包（见上方 GPU 加速部分）
-- 没有GPU的使用 `tiny` 或 `base` 模型
-- 缩短音频分割长度（如 `SLICE_LENGTH=30`）对速度帮助不大
+运行 `python main.py --check` 检查，并确保 ffmpeg 已加入系统 PATH。
 
-### 中文转录效果不好？
+## 使用须知
 
-- 升级模型大小：`small` → `medium` 效果提升明显
-- 使用 `--prompt` 参数提供上下文提示，如 `--prompt "以下是关于烹饪的中文视频"`
-
-### ffmpeg 未找到？
-
-确保已安装 ffmpeg 并添加到系统 PATH，或运行 `python main.py --check` 检查环境。
+请只处理你有权访问和使用的内容，遵守平台规则、版权法律与创作者授权范围。
 
 ## 许可证
 
 MIT License
-
-## 使用须知
-
-**用户在使用本工具时，必须遵守用户所在地区的相关版权法律和规定。请确保您有权利下载和转换的视频内容，尊重创作者的劳动成果。**

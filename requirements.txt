@@ -3,6 +3,10 @@
 yt-dlp>=2024.0.0
 faster-whisper>=1.0.0
 
+# 公众号与抖音网页解析
+requests>=2.31.0
+beautifulsoup4>=4.12.0
+
 # 注意: 还需要系统安装 ffmpeg
 # Windows: winget install ffmpeg 或 scoop install ffmpeg
 # Mac: brew install ffmpeg
