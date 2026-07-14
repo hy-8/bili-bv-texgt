@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | B站 | 有字幕时直接取字幕；无字幕时下载视频并用 faster-whisper 转写 | `outputs/` |
 | 微信公众号 | 提取正文、作者、发布时间、摘要和图片列表；有 MiniMax Key 时可分析图片信息 | `outputs/公众号/` |
-| 抖音 | 优先读取发布者填写的原始文案，不下载视频；文案缺失时才尝试下载和语音转写 | `outputs/抖音/` |
+| 抖音 | 下载视频并用 faster-whisper 提取视频里实际说出的内容 | `outputs/抖音/` |
 | 本地视频 | 提取音频并用 faster-whisper 转写，日语/英语可翻译为中文 | `outputs/` |
 
 所有下载的视频都放在 `downloads/video/`。抖音视频位于其下的 `抖音/` 子目录，不会混入最终文案目录。
@@ -19,7 +19,7 @@
 - 自动判断来源，不需要分别记住多个脚本。
 - B站支持字幕直取、多P下载、音频分割和 GPU 加速转写。
 - 公众号支持正文结构、图片 URL/Alt 信息、图片下载和可选的 MiniMax 图片理解。
-- 抖音采用“网页/元数据直读 + 下载转写兜底”，视频无法下载时仍有机会取得发布文案。
+- 抖音优先使用公开分享页中的 MP4 直链下载，失败时再使用 yt-dlp/Cookie，然后做语音转写。
 - `.txt` 适合直接阅读，公众号与抖音同时保留 `.json` 结构化信息。
 
 ## 安装
@@ -74,13 +74,13 @@ python main.py "https://mp.weixin.qq.com/s/..." --download-images --image-input 
 # 公众号：只提正文和图片列表，不调用模型
 python main.py "https://mp.weixin.qq.com/s/..." --analyze-images never
 
-# 抖音：优先读发布文案；仅当文案为空时才下载转写
+# 抖音：默认下载视频并提取视频中实际说出的语音文案
 python main.py "https://v.douyin.com/..."
 
-# 抖音：只读发布文案，绝不下载视频
+# 仅查看发布标题/描述（这不是视频语音文案）
 python main.py "https://v.douyin.com/..." --douyin-mode caption
 
-# 抖音：强制下载并把视频语音转成文字
+# 指定 Whisper 模型
 python main.py "https://v.douyin.com/..." --douyin-mode transcribe --model medium
 
 # 本地视频
@@ -113,8 +113,8 @@ bili2text-new/
 │   │       ├── article.json         # 结构化结果
 │   │       └── images/              # 使用 --download-images 时生成
 │   └── 抖音/
-│       ├── 时间_视频文案_ID.txt      # 发布文案，可附带语音转写
-│       └── 时间_视频文案_ID.json     # 结构化元信息
+│       ├── 时间_视频ID_语音文案.txt  # 视频中实际说出的内容
+│       └── 时间_视频ID_语音文案.json # 结构化元信息
 └── downloads/
     ├── video/
     │   ├── BVxxxxxxxxxx/
@@ -152,14 +152,17 @@ MINIMAX_MODEL=MiniMax-M3
 - 抖音：优先保存为 `douyin_cookies.txt`；没有该文件时也会尝试共用 `cookies.txt`。
 - 两个文件都不会被提交到 Git。
 
-## 抖音为什么可能不需要下载
+## 抖音文案指什么
 
-抖音链接通常同时包含两类文字：
+本工具中的“抖音文案”指视频里实际说出的内容，不是发布者填写的标题或标签。默认流程是：
 
-1. 发布者填写的标题/描述，即“发布文案”；
-2. 视频画面或语音中的内容。
+1. 从公开分享页读取真实 MP4 地址；
+2. 下载视频到 `downloads/video/抖音/视频ID/`；
+3. 用 ffmpeg 提取音频；
+4. 用 faster-whisper 生成语音文案；
+5. 保存到 `outputs/抖音/`。
 
-默认 `auto` 模式先通过分享落地页和 yt-dlp 元数据读取第 1 类，因此视频受限或不可下载时仍可能成功。只有发布文案为空时才尝试下载并做语音转写。若页面和元数据也被登录验证或风控拦截，就需要登录 Cookie；若目标是第 2 类内容，则使用 `--douyin-mode transcribe`，此时必须能下载视频。
+发布标题只作为转写提示并保留在 JSON 元信息中，不能代替语音文案。若公开直链和 yt-dlp 都无法下载，程序会明确报失败；此时需要配置 `douyin_cookies.txt`，不会再生成一个只有标题的 `.txt` 冒充最终文案。
 
 ## Whisper 模型建议
 

@@ -16,7 +16,7 @@ bili2text-new/
 ├── translator.py                # 外语文案翻译
 │
 ├── wechat_article_extractor.py  # 公众号正文、图片与 MiniMax 图片分析
-├── douyin_extractor.py          # 抖音发布文案直读与下载转写兜底
+├── douyin_extractor.py          # 抖音公开直链下载与语音转写
 │
 ├── tests/                       # 离线解析与来源路由测试
 ├── requirements.txt
@@ -38,8 +38,8 @@ bili2text-new/
     │       ├── article.json
     │       └── images/
     └── 抖音/
-        ├── 时间_文案_ID.txt
-        └── 时间_文案_ID.json
+        ├── 时间_视频ID_语音文案.txt
+        └── 时间_视频ID_语音文案.json
 ```
 
 ## 路由逻辑
@@ -51,4 +51,4 @@ bili2text-new/
 3. BV号、B站链接进入原有 B站流程；
 4. 存在的本地文件路径进入本地视频流程。
 
-抖音默认先读取公开分享页中的发布文案。这一步不下载视频；只有发布文案为空时，才会进入现有的 yt-dlp + ffmpeg + faster-whisper 流程。
+抖音默认从公开分享页取得 MP4 直链并下载，然后复用现有 ffmpeg + faster-whisper 流程提取视频中实际说出的内容。发布标题只作为元信息，不会冒充语音文案。

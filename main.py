@@ -187,7 +187,7 @@ def cmd_wechat(args):
 
 
 def cmd_douyin(args):
-    """优先直读抖音发布文案，必要时下载视频进行语音转写。"""
+    """下载抖音视频并转写视频中实际说出的内容。"""
     from douyin_extractor import extract_douyin
 
     config = get_config()
@@ -413,8 +413,7 @@ def main():
   python main.py --local "C:/videos/my_video.mp4"       # 处理本地视频
   python main.py --local video.mp4 --lang ja            # 日语视频翻译
   python main.py "https://mp.weixin.qq.com/s/..."       # 提取公众号正文和图片
-  python main.py "https://v.douyin.com/..."             # 提取抖音发布文案
-  python main.py "抖音分享口令 https://v.douyin.com/..." --douyin-mode transcribe
+  python main.py "https://v.douyin.com/..."             # 下载抖音视频并提取语音文案
         """,
     )
 
@@ -433,7 +432,7 @@ def main():
         "--douyin-mode",
         choices=("auto", "caption", "transcribe"),
         default="auto",
-        help="抖音处理方式：auto=优先发布文案，缺失时转写；caption=从不下载；transcribe=强制语音转写",
+        help="抖音处理方式：auto/transcribe=下载视频并语音转写；caption=仅保存发布标题（不是语音文案）",
     )
     parser.add_argument(
         "--analyze-images",
