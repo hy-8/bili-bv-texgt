@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f7f9">
+  <title>文案提取工作台</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">bili2text</p>
+        <h1>文案提取工作台</h1>
+      </div>
+      <div class="local-status"><span aria-hidden="true"></span>本地运行 · 顺序处理</div>
+    </header>
+
+    <section class="input-panel" aria-labelledby="add-title">
+      <div class="input-copy">
+        <h2 id="add-title">添加提取任务</h2>
+        <p>支持 B站链接或 BV号、公众号链接、抖音链接及分享口令</p>
+      </div>
+      <form id="task-form" class="task-form">
+        <label class="sr-only" for="task-input">输入要提取的链接或 BV号</label>
+        <input id="task-input" name="value" type="text" autocomplete="off"
+               placeholder="粘贴链接或输入 BV号，按 Enter 加入队列">
+        <button id="add-button" class="primary-button" type="submit">加入队列</button>
+      </form>
+      <p id="form-message" class="form-message" role="status" aria-live="polite"></p>
+    </section>
+
+    <main class="workspace">
+      <section class="panel queue-panel" aria-labelledby="queue-title">
+        <div class="panel-heading queue-heading">
+          <div>
+            <h2 id="queue-title">任务队列</h2>
+            <p id="queue-summary">暂无任务</p>
+          </div>
+          <div class="queue-actions">
+            <button id="queue-toggle" class="primary-button compact" type="button" disabled>开始提取</button>
+            <button id="clear-finished" class="text-button" type="button" disabled>清理完成项</button>
+          </div>
+        </div>
+        <div id="queue-list" class="queue-list" aria-live="polite"></div>
+      </section>
+
+      <section class="detail-column">
+        <section class="panel progress-panel" aria-labelledby="progress-title">
+          <div class="panel-heading">
+            <div>
+              <h2 id="progress-title">当前进度</h2>
+              <p id="progress-source">选择队列中的任务查看</p>
+            </div>
+            <strong id="progress-percent" class="progress-percent">0%</strong>
+          </div>
+          <div class="progress-track" role="progressbar" aria-label="任务处理进度"
+               aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <span id="progress-bar"></span>
+          </div>
+          <div class="progress-meta">
+            <strong id="progress-stage">等待任务</strong>
+            <span id="progress-elapsed">严格按队列逐个处理</span>
+          </div>
+        </section>
+
+        <section class="panel result-panel" aria-labelledby="result-title">
+          <div class="panel-heading result-heading">
+            <div>
+              <h2 id="result-title">提取结果</h2>
+              <p id="result-name">处理完成后可直接在这里查看文案</p>
+            </div>
+            <div class="result-actions">
+              <button id="copy-result" class="secondary-button compact" type="button" disabled>复制全文</button>
+              <button id="open-folder" class="secondary-button compact" type="button" disabled>打开文件夹</button>
+            </div>
+          </div>
+          <div class="tabs" role="tablist" aria-label="结果内容">
+            <button class="tab active" type="button" role="tab" aria-selected="true" data-tab="content">文案</button>
+            <button class="tab" type="button" role="tab" aria-selected="false" data-tab="files">文件</button>
+            <button class="tab" type="button" role="tab" aria-selected="false" data-tab="logs">运行日志</button>
+          </div>
+          <div id="result-view" class="result-view empty-state">
+            <div class="empty-mark" aria-hidden="true">文</div>
+            <strong>还没有可查看的结果</strong>
+            <p>先把内容加入左侧队列，再点击“开始提取”。</p>
+          </div>
+        </section>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/assets/app.js" defer></script>
+</body>
+</html>

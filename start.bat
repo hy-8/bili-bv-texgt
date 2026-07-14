@@ -17,8 +17,12 @@ if not exist ".env\Scripts\python.exe" (
     exit /b 1
 )
 
-REM 启动交互模式
-.env\Scripts\python.exe main.py %*
+REM 默认启动本地网页工作台；start.bat cli 可进入原命令行模式
+if /I "%~1"=="cli" (
+    .env\Scripts\python.exe main.py
+) else (
+    .env\Scripts\python.exe web_app.py
+)
 
 if errorlevel 1 (
     echo.
