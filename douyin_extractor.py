@@ -1,4 +1,4 @@
-"""抖音发布文案提取，必要时复用现有视频下载与 Whisper 转写流程。"""
+"""下载抖音视频并提取视频中实际说出的语音文案。"""
 
 from __future__ import annotations
 
@@ -75,6 +75,7 @@ class DouyinInfo:
     duration: float | None = None
     timestamp: int | None = None
     tags: list[str] = field(default_factory=list)
+    video_urls: list[str] = field(default_factory=list)
     thumbnail: str = ""
     extractor: str = ""
     fetched_at: str = field(default_factory=lambda: datetime.now().astimezone().isoformat(timespec="seconds"))
@@ -124,6 +125,27 @@ def _decode_json_string(value: str) -> str:
         return html.unescape(value.replace(r"\/", "/"))
 
 
+def _extract_video_urls(video: Any) -> list[str]:
+    """从公开分享页的 video 对象中提取可直接访问的 MP4 地址。"""
+    if not isinstance(video, dict):
+        return []
+    urls: list[str] = []
+
+    def add_from_address(address: Any) -> None:
+        if not isinstance(address, dict):
+            return
+        for url in address.get("url_list") or []:
+            if isinstance(url, str) and url.startswith(("http://", "https://")) and url not in urls:
+                urls.append(url)
+
+    for key in ("play_addr", "play_addr_h264", "play_addr_265", "download_addr"):
+        add_from_address(video.get(key))
+    for bitrate in video.get("bit_rate") or []:
+        if isinstance(bitrate, dict):
+            add_from_address(bitrate.get("play_addr"))
+    return urls
+
+
 def _candidate_from_dict(data: dict[str, Any]) -> dict[str, Any] | None:
     aweme = data.get("aweme_detail") or data.get("awemeDetail") or data.get("itemStruct")
     if isinstance(aweme, dict):
@@ -131,6 +153,7 @@ def _candidate_from_dict(data: dict[str, Any]) -> dict[str, Any] | None:
     caption = normalize_space(str(data.get("desc") or data.get("description") or ""))
     video_id = str(data.get("aweme_id") or data.get("awemeId") or data.get("itemId") or data.get("id") or "")
     author = data.get("author") if isinstance(data.get("author"), dict) else {}
+    video = data.get("video") if isinstance(data.get("video"), dict) else {}
     if not caption and not video_id:
         return None
     return {
@@ -139,7 +162,8 @@ def _candidate_from_dict(data: dict[str, Any]) -> dict[str, Any] | None:
         "uploader": normalize_space(str(author.get("nickname") or data.get("nickname") or "")),
         "uploader_id": str(author.get("unique_id") or author.get("uid") or data.get("author_id") or ""),
         "timestamp": data.get("create_time") or data.get("createTime"),
-        "duration": (data.get("video") or {}).get("duration") if isinstance(data.get("video"), dict) else data.get("duration"),
+        "duration": video.get("duration") or data.get("duration"),
+        "video_urls": _extract_video_urls(video),
     }
 
 
@@ -209,6 +233,7 @@ def extract_from_html(html_text: str, source_url: str, final_url: str) -> Douyin
         duration=duration,
         timestamp=timestamp,
         tags=re.findall(r"#([^#\s]+)", caption),
+        video_urls=list(best.get("video_urls") or []),
         thumbnail=meta('meta[property="og:image"]'),
         extractor="douyin-webpage",
     )
@@ -294,6 +319,11 @@ def extract_with_ytdlp(url: str) -> DouyinInfo:
         duration=float(raw["duration"]) if raw.get("duration") is not None else None,
         timestamp=int(raw["timestamp"]) if raw.get("timestamp") else None,
         tags=[normalize_space(str(tag)) for tag in tags if normalize_space(str(tag))],
+        video_urls=[
+            str(item.get("url"))
+            for item in (raw.get("formats") or [])
+            if isinstance(item, dict) and item.get("url")
+        ] or ([str(raw.get("url"))] if raw.get("url") else []),
         thumbnail=str(raw.get("thumbnail") or ""),
         extractor=str(raw.get("extractor_key") or raw.get("extractor") or "yt-dlp"),
     )
@@ -305,6 +335,8 @@ def _merge_info(primary: DouyinInfo, fallback: DouyinInfo) -> DouyinInfo:
             setattr(primary, field_name, getattr(fallback, field_name))
     if not primary.tags:
         primary.tags = fallback.tags
+    if not primary.video_urls:
+        primary.video_urls = fallback.video_urls
     if not primary.final_url:
         primary.final_url = fallback.final_url
     return primary
@@ -338,8 +370,8 @@ def extract_douyin_info(value: str, timeout: int = 30, retries: int = 3) -> tupl
     except Exception as exc:
         warnings.append(f"网页直读失败：{exc}")
 
-    # 已从公开分享页拿到发布文案时，不再调用 yt-dlp，也就不需要视频 Cookie。
-    if html_info and has_meaningful_caption(html_info.caption):
+    # 分享页已经给出视频直链时，无需再让 yt-dlp 做一次 Cookie 校验。
+    if html_info and html_info.video_urls:
         return html_info, warnings
 
     ytdlp_info: DouyinInfo | None = None
@@ -361,12 +393,10 @@ def extract_douyin_info(value: str, timeout: int = 30, retries: int = 3) -> tupl
     )
 
 
-def _output_stem(info: DouyinInfo) -> str:
-    base = safe_slug(info.caption or info.title or info.video_id or "douyin", "douyin")[:48]
-    # Windows 终端常使用 GBK，文件名去掉 emoji 等控制台无法显示的字符。
-    base = re.sub(r"[^\w\u4e00-\u9fff-]+", "-", base).strip("-_.") or "douyin"
-    suffix = f"_{info.video_id}" if info.video_id and info.video_id not in base else ""
-    return f"{time.strftime('%Y%m%d_%H%M%S')}_{base}{suffix}"
+def _output_stem(info: DouyinInfo, has_transcript: bool) -> str:
+    identity = safe_slug(info.video_id or "douyin", "douyin")
+    kind = "语音文案" if has_transcript else "发布标题"
+    return f"{time.strftime('%Y%m%d_%H%M%S')}_{identity}_{kind}"
 
 
 def write_outputs(
@@ -378,19 +408,20 @@ def write_outputs(
     warnings: list[str] | None = None,
 ) -> tuple[Path, Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
-    stem = _output_stem(info)
+    stem = _output_stem(info, bool(transcript))
     text_path = out_dir / f"{stem}.txt"
     json_path = out_dir / f"{stem}.json"
 
-    lines = ["抖音发布文案", "", info.caption or "（未能读取发布文案）"]
     if transcript:
-        lines.extend(["", "语音转写", "", transcript])
+        lines = ["抖音视频语音文案", "", transcript]
+    else:
+        lines = ["抖音发布标题/描述（不是视频语音文案）", "", info.caption or "（未读取到发布标题）"]
     lines.extend(["", "---", f"作者：{info.uploader or '未知'}"])
     if info.publish_time:
         lines.append(f"发布时间：{info.publish_time}")
     if info.duration is not None:
         lines.append(f"时长：{info.duration:g} 秒")
-    if info.tags:
+    if not transcript and info.tags:
         lines.append("标签：" + " ".join(f"#{tag.lstrip('#')}" for tag in info.tags))
     lines.append(f"来源：{info.final_url or info.source_url}")
     if warnings:
@@ -408,13 +439,58 @@ def write_outputs(
     return text_path, json_path
 
 
-def download_douyin_video(info: DouyinInfo, video_root: Path) -> str:
+def _download_direct_video(info: DouyinInfo, output_dir: Path) -> Path:
+    """直接下载分享页给出的媒体地址，绕过 yt-dlp 的 Cookie 元数据校验。"""
+    if not info.video_urls:
+        raise DouyinExtractionError("公开分享页没有返回视频直链")
+    destination = output_dir / f"{info.video_id or 'douyin'}.mp4"
+    if destination.exists() and destination.stat().st_size > 100_000:
+        print(f"[抖音] 使用已下载视频: {destination}")
+        return destination
+
+    errors: list[str] = []
+    session = requests.Session()
+    headers = {
+        **MOBILE_HEADERS,
+        "Referer": f"https://www.iesdouyin.com/share/video/{info.video_id}/",
+    }
+    for index, url in enumerate(info.video_urls, start=1):
+        part_path = destination.with_suffix(".mp4.part")
+        try:
+            print(f"[抖音] 正在下载视频直链 {index}/{len(info.video_urls)}...")
+            response = session.get(url, headers=headers, timeout=(20, 120), stream=True, allow_redirects=True)
+            response.raise_for_status()
+            content_type = (response.headers.get("Content-Type") or "").lower()
+            if content_type and "video" not in content_type and "octet-stream" not in content_type:
+                raise ValueError(f"返回内容不是视频: {content_type}")
+            total = int(response.headers.get("Content-Length") or 0)
+            downloaded = 0
+            with part_path.open("wb") as file:
+                for chunk in response.iter_content(chunk_size=1024 * 1024):
+                    if not chunk:
+                        continue
+                    file.write(chunk)
+                    downloaded += len(chunk)
+                    if total:
+                        print(f"\r  下载进度: {downloaded * 100 / total:5.1f}%", end="", flush=True)
+            if total:
+                print()
+            if downloaded < 100_000:
+                raise ValueError(f"下载内容过小，仅 {downloaded} 字节")
+            part_path.replace(destination)
+            print(f"[抖音] 视频已保存: {destination}")
+            return destination
+        except Exception as exc:
+            errors.append(str(exc))
+            if part_path.exists():
+                part_path.unlink()
+    raise DouyinExtractionError("视频直链下载失败：" + "；".join(errors))
+
+
+def _download_with_ytdlp(info: DouyinInfo, output_dir: Path) -> None:
     import yt_dlp
     from downloader import _download_progress_hook, _find_ffmpeg_location
 
-    identity = safe_slug(info.video_id or info.title or "douyin", "douyin")
-    output_dir = video_root / "抖音" / identity
-    output_dir.mkdir(parents=True, exist_ok=True)
     options: dict[str, Any] = {
         "outtmpl": str(output_dir / "%(title).80B-%(id)s.%(ext)s"),
         "format": "bestvideo+bestaudio/best",
@@ -435,6 +511,23 @@ def download_douyin_video(info: DouyinInfo, video_root: Path) -> str:
         options["ffmpeg_location"] = ffmpeg_location
     with yt_dlp.YoutubeDL(options) as ydl:
         ydl.extract_info(info.final_url or info.source_url, download=True)
+
+
+def download_douyin_video(info: DouyinInfo, video_root: Path) -> str:
+    identity = safe_slug(info.video_id or info.title or "douyin", "douyin")
+    output_dir = video_root / "抖音" / identity
+    output_dir.mkdir(parents=True, exist_ok=True)
+    direct_error = ""
+    try:
+        _download_direct_video(info, output_dir)
+        return str(output_dir)
+    except Exception as exc:
+        direct_error = str(exc)
+        print(f"[抖音] 公开直链下载失败，改用 yt-dlp: {direct_error}")
+    try:
+        _download_with_ytdlp(info, output_dir)
+    except Exception as exc:
+        raise DouyinExtractionError(f"公开直链失败：{direct_error}；yt-dlp 失败：{exc}") from exc
     return str(output_dir)
 
 
@@ -466,7 +559,8 @@ def extract_douyin(
     info, warnings = extract_douyin_info(value, timeout=timeout, retries=retries)
     transcript = ""
     video_dir = ""
-    should_transcribe = mode == "transcribe" or (mode == "auto" and not has_meaningful_caption(info.caption))
+    # 默认要的是视频中实际说出的内容；只有显式 caption 模式才只保存发布标题。
+    should_transcribe = mode != "caption"
     if should_transcribe:
         try:
             video_dir = download_douyin_video(info, video_root)
@@ -481,16 +575,18 @@ def extract_douyin(
         video_dir=video_dir,
         warnings=warnings,
     )
-    if not has_meaningful_caption(info.caption) and not transcript:
+    if should_transcribe and not transcript:
+        # 默认模式失败时只保留 JSON 诊断，不生成会被误认成语音文案的标题文件。
+        text_path.unlink(missing_ok=True)
         raise DouyinExtractionError(
-            f"已识别视频 {info.video_id or ''}，但没有取得发布文案，视频下载/转写也未成功。"
-            f"诊断信息已保存到 {text_path}。请配置最新的 douyin_cookies.txt 后重试。"
+            f"已识别视频 {info.video_id or ''}，但视频下载或语音转写未成功。"
+            f"诊断信息已保存到 {json_path}；请查看提示并配置 Cookie 后重试。"
         )
     return DouyinResult(info, text_path, json_path, transcript, video_dir, warnings)
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="提取抖音发布文案，必要时下载视频并语音转写。")
+    parser = argparse.ArgumentParser(description="下载抖音视频并提取视频中实际说出的语音文案。")
     parser.add_argument("url", help="抖音链接或包含链接的分享文本")
     parser.add_argument("--out-dir", type=Path, default=Path("outputs") / "抖音")
     parser.add_argument("--video-dir", type=Path, default=Path("downloads") / "video")
