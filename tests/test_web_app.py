@@ -1,7 +1,8 @@
+import io
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from web_app import QueueTask, SequentialQueue, create_app
 
@@ -87,6 +88,67 @@ class SequentialQueueTest(unittest.TestCase):
             self.assertEqual(task.progress, 100)
             self.assertEqual(task.result_content, "测试语音文案")
             self.assertEqual(task.result_name, output_path.name)
+
+    def test_completed_result_survives_known_cuda_shutdown_crash(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output_dir = Path(temp_dir) / "outputs"
+            output_dir.mkdir()
+            output_path = output_dir / "BV1xx411c7mD.txt"
+            task = QueueTask(
+                id="task",
+                value="BV1xx411c7mD",
+                source="bilibili",
+                source_name="B站",
+                status="running",
+            )
+
+            def start_process(*_args, **_kwargs):
+                output_path.write_text("完整文案", encoding="utf-8")
+                process = Mock()
+                process.stdout = io.StringIO(
+                    "[转录] 文案已保存到: outputs\\BV1xx411c7mD.txt\n"
+                    "全部完成！共生成 1 个文案文件：\n"
+                )
+                process.wait.return_value = -1073740791
+                return process
+
+            with patch.object(self.queue, "_source_output_root", return_value=output_dir), patch(
+                "web_app.subprocess.Popen", side_effect=start_process
+            ):
+                self.queue._run_task(task)
+
+            self.assertEqual(task.status, "completed")
+            self.assertEqual(task.progress, 100)
+            self.assertEqual(task.result_content, "完整文案")
+            self.assertTrue(any("退出清理异常" in line for line in task.logs))
+
+    def test_other_nonzero_exit_stays_failed_even_when_a_result_exists(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output_dir = Path(temp_dir) / "outputs"
+            output_dir.mkdir()
+            output_path = output_dir / "BV1xx411c7mD.txt"
+            task = QueueTask(
+                id="task",
+                value="BV1xx411c7mD",
+                source="bilibili",
+                source_name="B站",
+                status="running",
+            )
+
+            def start_process(*_args, **_kwargs):
+                output_path.write_text("不确定是否完整", encoding="utf-8")
+                process = Mock()
+                process.stdout = io.StringIO("全部完成！共生成 1 个文案文件：\n")
+                process.wait.return_value = 2
+                return process
+
+            with patch.object(self.queue, "_source_output_root", return_value=output_dir), patch(
+                "web_app.subprocess.Popen", side_effect=start_process
+            ):
+                self.queue._run_task(task)
+
+            self.assertEqual(task.status, "failed")
+            self.assertIn("退出码 2", task.error)
 
 
 class WebApiTest(unittest.TestCase):

@@ -30,6 +30,10 @@ SOURCE_NAMES = {
     "douyin": "抖音",
 }
 
+# faster-whisper/ctranslate2 在 Windows CUDA 资源卸载阶段偶发的 fail-fast。
+# 主流程可能已经完整保存结果，所以只在结果和完成日志都可验证时容错。
+WINDOWS_CUDA_SHUTDOWN_EXIT_CODE = 0xC0000409
+
 
 def _now() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
@@ -211,14 +215,23 @@ class SequentialQueue:
             task.elapsed_seconds = round(time.time() - started, 1)
             self._collect_results(task, before)
             with self._condition:
-                if return_code == 0:
+                if return_code == 0 or self._is_verified_shutdown_crash(task, return_code):
                     task.status = "completed"
                     task.stage = "处理完成"
                     task.progress = 100
+                    if return_code != 0:
+                        self._append_log(
+                            task,
+                            f"[提示] 结果已完整生成；忽略模型运行库退出清理异常（退出码 {return_code}）",
+                        )
                 else:
                     task.status = "failed"
                     task.stage = "处理失败"
-                    task.error = task.logs[-1] if task.logs else f"进程退出码 {return_code}"
+                    log_error = next(
+                        (line for line in reversed(task.logs) if "[错误]" in line or "Error:" in line),
+                        "",
+                    )
+                    task.error = log_error or f"处理进程异常退出（退出码 {return_code}）"
                 task.completed_at = _now()
         except Exception as exc:
             with self._condition:
@@ -228,6 +241,28 @@ class SequentialQueue:
                 task.error = str(exc)
                 task.completed_at = _now()
                 self._append_log(task, f"[错误] {exc}")
+
+    @staticmethod
+    def _is_verified_shutdown_crash(task: QueueTask, return_code: int) -> bool:
+        """仅把“结果完整 + 完成日志 + 已知 CUDA 收尾码”视为成功。"""
+        if return_code & 0xFFFFFFFF != WINDOWS_CUDA_SHUTDOWN_EXIT_CODE:
+            return False
+        if not task.result_paths or not all(Path(path).is_file() for path in task.result_paths):
+            return False
+        if any("[错误]" in line for line in task.logs):
+            return False
+
+        if task.source == "bilibili":
+            return any("全部完成！" in line for line in task.logs)
+        if task.source == "douyin":
+            return any("抖音文案已保存到" in line for line in task.logs) and any(
+                "结构化信息已保存到" in line for line in task.logs
+            )
+        if task.source == "wechat":
+            return any(line.startswith("Markdown:") for line in task.logs) and any(
+                line.startswith("JSON:") for line in task.logs
+            )
+        return False
 
     def _append_log(self, task: QueueTask, line: str) -> None:
         with self._condition:

@@ -120,7 +120,7 @@ def load_model(model_name: str = None) -> None:
                 break
 
     if not model_cached:
-        size_map = {"tiny": "~75MB", "small": "~500MB", "medium": "~1.5GB", "large": "~3GB"}
+        size_map = {"tiny": "~75MB", "small": "~500MB", "medium": "~1.5GB", "large-v3": "~3GB", "large": "~3GB"}
         est_size = size_map.get(model_name, "~1GB+")
         print(f"[Whisper] 模型未缓存，需要从 HuggingFace 下载 (预计 {est_size})")
         print(f"[Whisper] 下载中，请耐心等待... (首次下载较慢，后续会使用缓存)")
@@ -204,10 +204,12 @@ def transcribe_file(audio_path: str, language: str = None, prompt: str = None) -
 
     transcribe_opts = {
         "initial_prompt": prompt,
-        "vad_filter": False,       # 切片音频不需要 VAD，已经分割过了
+        "vad_filter": True,        # 过滤背景音乐、静音等非语音段，减少幻觉文本
+        "beam_size": 8,            # 增大 beam size 提高解码精度（默认 5）
     }
 
-    # 只在明确指定语言时传入 language，否则让模型自动检测
+    # 中文内容必须强制指定语言，避免 Whisper 自动检测误判（如开头有英文 BGM
+    # 或英文 intro 时误检为 en，导致用英文音素解码中文语音，输出大量乱码）
     if language is not None:
         transcribe_opts["language"] = language
 
