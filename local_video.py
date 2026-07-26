@@ -62,7 +62,7 @@ def process_local_video(
         # 3. 加载模型并转录
         print(f"\n[步骤 2/3] 语音识别...")
         if model_name is None:
-            model_name = config.get("WHISPER_MODEL", "medium")
+            model_name = config.get("WHISPER_MODEL", "large-v3")
         load_model(model_name)
 
         lang_prompts = {

@@ -17,7 +17,7 @@ DEFAULT_CONFIG = {
     "WECHAT_OUTPUT_DIR": os.path.join(BASE_DIR, "outputs", "公众号"),
     "DOUYIN_OUTPUT_DIR": os.path.join(BASE_DIR, "outputs", "抖音"),
     "TEMP_DIR": os.path.join(BASE_DIR, "downloads", "temp"),
-    "WHISPER_MODEL": "medium",
+    "WHISPER_MODEL": "large-v3",
     "WHISPER_DEVICE": "auto",
     "WHISPER_COMPUTE_TYPE": "auto",
     "SLICE_LENGTH": "45",

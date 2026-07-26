@@ -1,10 +1,11 @@
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from main import _dispatch_web_source, cmd_local
+from main import _dispatch_web_source, _fast_exit_after_successful_transcription, cmd_local
 
 
 class MainRoutingTest(unittest.TestCase):
@@ -24,6 +25,28 @@ class MainRoutingTest(unittest.TestCase):
             with patch("local_video.process_local_video", return_value=str(output)) as process:
                 cmd_local(args)
             process.assert_called_once_with(str(video), model_name="tiny", language="zh")
+
+    def test_successful_windows_transcription_flushes_then_fast_exits(self):
+        fake_transcriber = SimpleNamespace(_model=object())
+        with patch.dict(sys.modules, {"transcriber": fake_transcriber}), patch(
+            "main.os.name", "nt"
+        ), patch("main.sys.stdout.flush") as flush_stdout, patch(
+            "main.sys.stderr.flush"
+        ) as flush_stderr, patch("main.os._exit") as fast_exit:
+            _fast_exit_after_successful_transcription()
+
+        flush_stdout.assert_called_once_with()
+        flush_stderr.assert_called_once_with()
+        fast_exit.assert_called_once_with(0)
+
+    def test_fast_exit_is_skipped_without_a_loaded_model(self):
+        fake_transcriber = SimpleNamespace(_model=None)
+        with patch.dict(sys.modules, {"transcriber": fake_transcriber}), patch(
+            "main.os.name", "nt"
+        ), patch("main.os._exit") as fast_exit:
+            _fast_exit_after_successful_transcription()
+
+        fast_exit.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -86,7 +86,7 @@ def cmd_transcribe(args):
         print(f"[错误] 目录不存在: {video_dir}")
         sys.exit(1)
 
-    model_name = args.model or config.get("WHISPER_MODEL", "medium")
+    model_name = args.model or config.get("WHISPER_MODEL", "large-v3")
     load_model(model_name)
 
     output_name = os.path.basename(video_dir)
@@ -282,7 +282,7 @@ def cmd_full(args):
 
     # 3. 加载 Whisper 模型
     print(f"\n[步骤 3/4] 加载语音识别模型...")
-    model_name = args.model or config.get("WHISPER_MODEL", "medium")
+    model_name = args.model or config.get("WHISPER_MODEL", "large-v3")
     load_model(model_name)
 
     # 4. 处理每个视频
@@ -299,7 +299,7 @@ def cmd_full(args):
         print(f"\n--- 处理 {idx+1}/{len(video_dirs)}: {output_name} ---")
 
         slice_dir = process_audio(video_dir, output_name)
-        output_path = transcribe_and_save(slice_dir, output_name, prompt=prompt)
+        output_path = transcribe_and_save(slice_dir, output_name, language="zh", prompt=prompt)
         results.append(output_path)
 
     print(f"\n{'='*50}")
@@ -328,8 +328,8 @@ def _interactive_local(video_path: str, cached_model=None):
     language = lang_map.get(lang_choice, None)
 
     # 模型选择
-    model_input = input("\nWhisper 模型 (tiny/small/medium/large，回车=medium): ").strip()
-    model = model_input if model_input else "medium"
+    model_input = input("\nWhisper 模型 (tiny/small/medium/large-v3，回车=large-v3): ").strip()
+    model = model_input if model_input else "large-v3"
 
     # 预加载模型
     if cached_model != model:
@@ -527,6 +527,19 @@ def main():
     cmd_full(args)
 
 
+def _fast_exit_after_successful_transcription() -> None:
+    """绕过 Windows CUDA 运行库在解释器退出阶段的已知析构崩溃。"""
+    if os.name != "nt":
+        return
+    transcriber = sys.modules.get("transcriber")
+    if transcriber is None or getattr(transcriber, "_model", None) is None:
+        return
+    # 业务文件都已在各流程内关闭；先刷新控制台，再跳过有缺陷的 C 扩展析构。
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(0)
+
+
 def interactive_mode():
     """交互式模式：自动识别 B站、公众号、抖音与本地视频。"""
     print("=" * 50)
@@ -654,8 +667,8 @@ def interactive_mode():
                 pages = parse_pages(page_input)
 
         # 选择模型
-        model_input = input("\nWhisper 模型 (tiny/small/medium/large，回车=medium): ").strip()
-        model = model_input if model_input else "medium"
+        model_input = input("\nWhisper 模型 (tiny/small/medium/large-v3，回车=large-v3): ").strip()
+        model = model_input if model_input else "large-v3"
 
         # 开始处理
         print(f"\n{'='*50}")
@@ -727,7 +740,7 @@ def interactive_mode():
             print(f"\n--- 处理 {idx+1}/{len(video_dirs)}: {output_name} ---")
 
             slice_dir = process_audio(video_dir, output_name)
-            output_path = transcribe_and_save(slice_dir, output_name, prompt=prompt)
+            output_path = transcribe_and_save(slice_dir, output_name, language="zh", prompt=prompt)
             results.append(output_path)
 
         print(f"\n{'='*50}")
@@ -749,3 +762,4 @@ def interactive_mode():
 
 if __name__ == "__main__":
     main()
+    _fast_exit_after_successful_transcription()
