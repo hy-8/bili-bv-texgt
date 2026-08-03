@@ -9,6 +9,12 @@ from main import _dispatch_web_source, _fast_exit_after_successful_transcription
 
 
 class MainRoutingTest(unittest.TestCase):
+    @patch("main.cmd_woshipm")
+    def test_dispatches_woshipm_url(self, mock_woshipm):
+        args = SimpleNamespace(bv="https://www.woshipm.com/evaluating/6437903.html")
+        self.assertTrue(_dispatch_web_source(args))
+        mock_woshipm.assert_called_once_with(args)
+
     @patch("main.cmd_douyin")
     def test_dispatches_douyin_share_text(self, mock_douyin):
         args = SimpleNamespace(bv="复制打开抖音 https://v.douyin.com/example/")

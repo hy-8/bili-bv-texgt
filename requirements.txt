@@ -3,7 +3,7 @@
 yt-dlp>=2024.0.0
 faster-whisper>=1.0.0
 
-# 公众号与抖音网页解析
+# 公众号、人人都是产品经理与抖音网页解析
 requests>=2.31.0
 beautifulsoup4>=4.12.0
 

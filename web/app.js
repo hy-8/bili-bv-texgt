@@ -10,6 +10,10 @@ const elements = {
   form: document.querySelector("#task-form"),
   input: document.querySelector("#task-input"),
   addButton: document.querySelector("#add-button"),
+  articleOptions: document.querySelector("#article-options"),
+  imageScopes: [...document.querySelectorAll('input[name="image-scope"]')],
+  imageLimit: document.querySelector("#image-limit"),
+  maxImages: document.querySelector("#max-images"),
   formMessage: document.querySelector("#form-message"),
   queueList: document.querySelector("#queue-list"),
   queueSummary: document.querySelector("#queue-summary"),
@@ -66,6 +70,29 @@ async function api(path, options = {}) {
 
 function selectedTask() {
   return state.queue?.tasks.find((task) => task.id === state.selectedId) || null;
+}
+
+function articleSource(value) {
+  if (/(?:https?:\/\/)?mp\.weixin\.qq\.com\//i.test(value)) return "wechat";
+  if (/(?:https?:\/\/)?(?:www\.)?woshipm\.com\//i.test(value)) return "woshipm";
+  return "";
+}
+
+let lastArticleSource = "";
+
+function updateArticleOptions() {
+  const source = articleSource(elements.input.value.trim());
+  elements.articleOptions.hidden = !source;
+  if (source && source !== lastArticleSource) {
+    const defaultScope = source === "woshipm" ? "all" : "partial";
+    const radio = elements.imageScopes.find((item) => item.value === defaultScope);
+    if (radio) radio.checked = true;
+  }
+  lastArticleSource = source;
+  const scope = elements.imageScopes.find((item) => item.checked)?.value || "partial";
+  const partial = scope === "partial";
+  elements.maxImages.disabled = !partial;
+  elements.imageLimit.classList.toggle("disabled", !partial);
 }
 
 function chooseDefaultTask() {
@@ -129,6 +156,7 @@ function renderQueue() {
             <span class="status-badge ${escapeHtml(task.status)}">${statusLabels[task.status] || task.status}</span>
           </div>
           <p class="task-value" title="${escapeHtml(task.value)}">${escapeHtml(task.display_value)}</p>
+          ${task.image_setting ? `<p class="task-setting">图片：${escapeHtml(task.image_setting)}</p>` : ""}
           <div class="task-stage">
             <span>${escapeHtml(stage)}</span>
             <span class="mini-track"><span style="width:${Math.max(0, Math.min(100, task.progress))}%"></span></span>
@@ -270,10 +298,23 @@ elements.form.addEventListener("submit", async (event) => {
     elements.input.focus();
     return;
   }
+  const body = { value };
+  if (articleSource(value)) {
+    const imageScope = elements.imageScopes.find((item) => item.checked)?.value || "partial";
+    const maxImages = Number(elements.maxImages.value);
+    if (imageScope === "partial" && (!Number.isInteger(maxImages) || maxImages < 1 || maxImages > 200)) {
+      elements.formMessage.textContent = "部分图片的数量请输入 1 到 200 之间的整数";
+      elements.maxImages.focus();
+      return;
+    }
+    body.image_scope = imageScope;
+    body.max_images = imageScope === "all" ? 0 : maxImages;
+  }
   elements.addButton.disabled = true;
   try {
-    const payload = await api("/api/tasks", { method: "POST", body: JSON.stringify({ value }) });
+    const payload = await api("/api/tasks", { method: "POST", body: JSON.stringify(body) });
     elements.input.value = "";
+    updateArticleOptions();
     elements.input.focus();
     state.selectedId = payload.task.id;
     await refresh();
@@ -284,6 +325,9 @@ elements.form.addEventListener("submit", async (event) => {
     elements.addButton.disabled = false;
   }
 });
+
+elements.input.addEventListener("input", updateArticleOptions);
+elements.imageScopes.forEach((input) => input.addEventListener("change", updateArticleOptions));
 
 elements.queueToggle.addEventListener("click", async () => {
   try {
@@ -392,4 +436,5 @@ elements.openFolder.addEventListener("click", async () => {
 
 refresh();
 window.setInterval(refresh, 1000);
+updateArticleOptions();
 elements.input.focus();

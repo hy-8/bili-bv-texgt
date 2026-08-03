@@ -574,13 +574,14 @@ def call_minimax_image_relevance_filter(
     model: str,
     timeout: int,
     retries: int,
+    platform_label: str = "微信公众号",
 ) -> MiniMaxResult:
     title = str(article.metadata.get("title") or "")
     summary = str(article.metadata.get("summary") or "")
-    account = str(article.metadata.get("account") or "")
+    account = str(article.metadata.get("account") or article.metadata.get("author") or "")
     article_preview = article.text[:1200]
     prompt = (
-        "你是微信公众号图片拦截器。先判断这张图片是否值得进入详细知识提取。"
+        f"你是{platform_label}图片拦截器。先判断这张图片是否值得进入详细知识提取。"
         "只输出 JSON，不要输出 Markdown。"
         "\n判定为 analyze 的情况：图片包含文章知识点、代码、工具界面、产品截图、流程图、表格、公式、清单、教程步骤、案例截图，"
         "或图片文字对理解正文有帮助。"
@@ -589,7 +590,7 @@ def call_minimax_image_relevance_filter(
         "\n输出字段固定为："
         '{"is_relevant_knowledge": true/false, "confidence": 0到1, "category": "knowledge|code_screenshot|tool_ui|diagram|table|quote|meme|decorative|ad|qr_code|unknown", "reason": "一句中文理由", "suggested_action": "analyze或skip"}'
         f"\n文章标题：{title or '未知'}"
-        f"\n公众号：{account or '未知'}"
+        f"\n{platform_label}：{account or '未知'}"
         f"\n文章摘要：{summary or '无'}"
         f"\n正文预览：{article_preview or '无'}"
         f"\n图片序号：{image.index}"
@@ -625,16 +626,17 @@ def call_minimax_image_analysis(
     model: str,
     timeout: int,
     retries: int,
+    platform_label: str = "微信公众号",
 ) -> MiniMaxResult:
     title = str(article.metadata.get("title") or "")
-    account = str(article.metadata.get("account") or "")
+    account = str(article.metadata.get("account") or article.metadata.get("author") or "")
     prompt = (
-        "请分析这张微信公众号文章配图，输出中文。"
+        f"请分析这张{platform_label}文章配图，输出中文。"
         "如果图片包含文字、图表、截图、流程图或名单，优先准确提取可读文字和关键信息；"
         "如果只是装饰图，简要说明画面内容。"
         "不要编造看不清的细节。"
         f"\n文章标题：{title or '未知'}"
-        f"\n公众号：{account or '未知'}"
+        f"\n{platform_label}：{account or '未知'}"
         f"\n图片序号：{image.index}"
         f"\n已有 alt 文本：{image.alt or '无'}"
     )
@@ -674,19 +676,24 @@ def analyze_images(
     timeout: int,
     retries: int,
     max_image_bytes: int,
+    platform_label: str = "微信公众号",
 ) -> None:
     if mode == "never":
         return
     if not article.images:
         return
+    selected_images = article.images if max_images <= 0 else article.images[:max_images]
     if not api_key:
-        for image in article.images[:max_images]:
+        for image in selected_images:
             image.error = "MINIMAX_API_KEY not set; image analysis skipped"
         return
 
     image_dir = out_dir / "images"
     session = requests.Session()
-    for image in article.images[:max_images]:
+    total = len(selected_images)
+    print(f"[图片] 已发现 {len(article.images)} 张，准备处理 {total} 张。", flush=True)
+    for position, image in enumerate(selected_images, 1):
+        print(f"[图片] 正在处理 {position}/{total}（原序号 {image.index}）...", flush=True)
         image_ref = image.url
         try:
             data: bytes | None = None
@@ -709,6 +716,7 @@ def analyze_images(
                     model=model,
                     timeout=timeout,
                     retries=retries,
+                    platform_label=platform_label,
                 )
                 image.filter_usage = filter_result.usage
                 image.relevance = parse_relevance_result(filter_result.content)
@@ -726,11 +734,14 @@ def analyze_images(
                 model=model,
                 timeout=timeout,
                 retries=retries,
+                platform_label=platform_label,
             )
             image.analysis = analysis_result.content
             image.analysis_usage = analysis_result.usage
         except Exception as exc:  # keep batch resumable
             image.error = str(exc)
+        finally:
+            print(f"[图片] 已处理 {position}/{total}", flush=True)
 
 
 def image_to_dict(image: ArticleImage) -> dict[str, Any]:
@@ -767,16 +778,18 @@ def format_usage(usage: dict[str, Any] | None) -> str:
     return json.dumps(usage, ensure_ascii=False)
 
 
-def write_markdown(article: ArticleData, out_dir: Path) -> Path:
+def write_markdown(article: ArticleData, out_dir: Path, *, platform_label: str = "微信公众号") -> Path:
     lines: list[str] = []
-    title = str(article.metadata.get("title") or "微信公众号文章提取结果")
+    title = str(article.metadata.get("title") or f"{platform_label}文章提取结果")
     lines.append(f"# {title}")
     lines.append("")
     lines.append("| 字段 | 内容 |")
     lines.append("| --- | --- |")
     lines.append(f"| 来源链接 | {markdown_escape(article.final_url)} |")
     for key, label in (
-        ("account", "公众号"),
+        ("platform", "平台"),
+        ("author", "作者"),
+        ("account", platform_label),
         ("publish_time", "发布时间"),
         ("summary", "摘要"),
         ("cover", "封面"),
@@ -853,7 +866,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default="auto",
         help="Analyze images when MiniMax API key is available. Default: auto",
     )
-    parser.add_argument("--max-images", type=int, default=20, help="Maximum images to analyze. Default: 20")
+    parser.add_argument(
+        "--max-images",
+        type=int,
+        default=20,
+        help="Maximum images to analyze; use 0 for all images. Default: 20",
+    )
     parser.add_argument(
         "--image-filter",
         choices=("relevance", "none"),

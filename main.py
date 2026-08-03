@@ -170,11 +170,16 @@ def cmd_wechat(args):
 
     config = get_config()
     url = extract_first_url(args.bv) or args.bv
+    max_images = getattr(args, "max_images", None)
+    if max_images is None:
+        max_images = 20
+    image_filter = getattr(args, "image_filter", None) or "relevance"
     command = [
         url,
         "--out-dir", str(config["WECHAT_OUTPUT_DIR"]),
         "--analyze-images", getattr(args, "analyze_images", "auto"),
-        "--max-images", str(getattr(args, "max_images", 20)),
+        "--max-images", str(max_images),
+        "--image-filter", image_filter,
         "--image-input", getattr(args, "image_input", "url"),
     ]
     if getattr(args, "download_images", False):
@@ -184,6 +189,33 @@ def cmd_wechat(args):
 
     print("[公众号] 正在提取正文和图片信息...")
     return wechat_main(command)
+
+
+def cmd_woshipm(args):
+    """提取人人都是产品经理文章正文、元信息与图片信息。"""
+    from woshipm_extractor import main as woshipm_main
+
+    config = get_config()
+    url = extract_first_url(args.bv) or args.bv
+    max_images = getattr(args, "max_images", None)
+    if max_images is None:
+        max_images = 0
+    image_filter = getattr(args, "image_filter", None) or "none"
+    command = [
+        url,
+        "--out-dir", str(config["WOSHIPM_OUTPUT_DIR"]),
+        "--analyze-images", getattr(args, "analyze_images", "auto"),
+        "--max-images", str(max_images),
+        "--image-filter", image_filter,
+        "--image-input", getattr(args, "image_input", "url"),
+    ]
+    if getattr(args, "download_images", False):
+        command.append("--download-images")
+    if getattr(args, "save_raw_html", False):
+        command.append("--save-raw-html")
+
+    print("[人人都是产品经理] 正在提取正文和图片信息...")
+    return woshipm_main(command)
 
 
 def cmd_douyin(args):
@@ -211,16 +243,19 @@ def cmd_douyin(args):
 
 
 def _dispatch_web_source(args) -> bool:
-    """统一入口路由公众号和抖音；B站继续走原流程。"""
+    """统一入口路由公众号、人人都是产品经理和抖音；B站继续走原流程。"""
     source = detect_source(args.bv or "")
     if source == "wechat":
         cmd_wechat(args)
+        return True
+    if source == "woshipm":
+        cmd_woshipm(args)
         return True
     if source == "douyin":
         cmd_douyin(args)
         return True
     if source == "unknown" and extract_first_url(args.bv or ""):
-        raise ValueError("暂不支持这个链接。目前支持 B站、微信公众号和抖音链接。")
+        raise ValueError("暂不支持这个链接。目前支持 B站、微信公众号、人人都是产品经理和抖音链接。")
     return False
 
 
@@ -413,11 +448,12 @@ def main():
   python main.py --local "C:/videos/my_video.mp4"       # 处理本地视频
   python main.py --local video.mp4 --lang ja            # 日语视频翻译
   python main.py "https://mp.weixin.qq.com/s/..."       # 提取公众号正文和图片
+  python main.py "https://www.woshipm.com/evaluating/6437903.html"  # 提取人人都是产品经理正文和图片
   python main.py "https://v.douyin.com/..."             # 下载抖音视频并提取语音文案
         """,
     )
 
-    parser.add_argument("bv", nargs="?", help="BV号、B站/公众号/抖音链接、抖音分享口令")
+    parser.add_argument("bv", nargs="?", help="BV号、B站/公众号/人人都是产品经理/抖音链接、抖音分享口令")
     parser.add_argument("--info", action="store_true", help="仅查看视频信息")
     parser.add_argument("--download", action="store_true", help="仅下载视频（不转录）")
     parser.add_argument("--transcribe", metavar="VIDEO_DIR", help="仅转录指定目录的视频")
@@ -438,12 +474,18 @@ def main():
         "--analyze-images",
         choices=("auto", "always", "never"),
         default="auto",
-        help="公众号图片分析：有 MiniMax Key 时自动分析，或强制/关闭",
+        help="文章图片分析：有 MiniMax Key 时自动分析，或强制/关闭",
     )
-    parser.add_argument("--max-images", type=int, default=20, help="公众号最多分析的图片数")
-    parser.add_argument("--download-images", action="store_true", help="公众号图片下载到本次文章目录")
-    parser.add_argument("--save-raw-html", action="store_true", help="保存公众号原始 HTML")
-    parser.add_argument("--image-input", choices=("url", "data-url"), default="url", help="公众号图片传给模型的方式")
+    parser.add_argument("--max-images", type=int, default=None, help="最多分析的图片数，0 表示全部；公众号默认 20，人人都是产品经理默认 0")
+    parser.add_argument(
+        "--image-filter",
+        choices=("relevance", "none"),
+        default=None,
+        help="文章图片分析范围：智能筛选或不筛选；公众号默认 relevance，人人都是产品经理默认 none",
+    )
+    parser.add_argument("--download-images", action="store_true", help="文章图片下载到本次文章目录")
+    parser.add_argument("--save-raw-html", action="store_true", help="保存文章原始 HTML")
+    parser.add_argument("--image-input", choices=("url", "data-url"), default="url", help="文章图片传给模型的方式")
 
     args = parser.parse_args()
 
@@ -466,9 +508,9 @@ def main():
         try:
             import requests
             import bs4
-            print(f"  公众号/抖音网页解析: OK (requests {requests.__version__}, beautifulsoup4 {bs4.__version__})")
+            print(f"  公众号/人人都是产品经理/抖音网页解析: OK (requests {requests.__version__}, beautifulsoup4 {bs4.__version__})")
         except ImportError:
-            print("  公众号/抖音网页解析: NOT FOUND")
+            print("  公众号/人人都是产品经理/抖音网页解析: NOT FOUND")
         return
 
     # 公众号和抖音链接先路由到各自流程，B站逻辑保持不变。
@@ -541,10 +583,10 @@ def _fast_exit_after_successful_transcription() -> None:
 
 
 def interactive_mode():
-    """交互式模式：自动识别 B站、公众号、抖音与本地视频。"""
+    """交互式模式：自动识别 B站、公众号、人人都是产品经理、抖音与本地视频。"""
     print("=" * 50)
     print("  bili2text-new - 多来源文案提取")
-    print("  支持: B站 / 微信公众号 / 抖音 / 本地视频")
+    print("  支持: B站 / 微信公众号 / 人人都是产品经理 / 抖音 / 本地视频")
     print("  输入 q 退出")
     print("=" * 50)
 
@@ -583,11 +625,12 @@ def interactive_mode():
             continue
 
         source = detect_source(user_input)
-        if source in {"wechat", "douyin"}:
+        if source in {"wechat", "woshipm", "douyin"}:
             source_args = SimpleNamespace(
                 bv=user_input,
                 analyze_images="auto",
-                max_images=20,
+                max_images=20 if source == "wechat" else 0,
+                image_filter="relevance" if source == "wechat" else "none",
                 image_input="url",
                 download_images=False,
                 save_raw_html=False,
@@ -601,7 +644,7 @@ def interactive_mode():
                 print(f"[错误] {exc}")
             continue
         if source == "unknown" and extract_first_url(user_input):
-            print("[错误] 暂不支持这个链接。目前支持 B站、微信公众号和抖音链接。")
+            print("[错误] 暂不支持这个链接。目前支持 B站、微信公众号、人人都是产品经理和抖音链接。")
             continue
 
         # 以下为 BV 号 / B站链接流程

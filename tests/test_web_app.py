@@ -14,11 +14,16 @@ class SequentialQueueTest(unittest.TestCase):
     def test_adds_supported_sources_in_input_order(self):
         bili = self.queue.add("BV1xx411c7mD")
         wechat = self.queue.add("https://mp.weixin.qq.com/s/example")
+        woshipm = self.queue.add("https://www.woshipm.com/evaluating/6437903.html")
         douyin = self.queue.add("复制打开抖音 https://v.douyin.com/example/")
 
-        self.assertEqual([task.source for task in self.queue.tasks], ["bilibili", "wechat", "douyin"])
+        self.assertEqual(
+            [task.source for task in self.queue.tasks],
+            ["bilibili", "wechat", "woshipm", "douyin"],
+        )
         self.assertEqual(bili.status, "waiting")
         self.assertEqual(wechat.source_name, "公众号")
+        self.assertEqual(woshipm.source_name, "人人都是产品经理")
         self.assertEqual(douyin.source_name, "抖音")
 
     def test_rejects_unknown_input(self):
@@ -55,6 +60,42 @@ class SequentialQueueTest(unittest.TestCase):
         self.queue._update_progress(task, "[转录] 3/4: 3.mp3")
         self.assertEqual(task.stage, "Whisper 转写 3/4")
         self.assertGreaterEqual(task.progress, 88)
+
+        self.queue._update_progress(task, "[图片] 已处理 7/10")
+        self.assertEqual(task.stage, "分析图片 7/10")
+        self.assertGreaterEqual(task.progress, 69)
+
+    def test_wechat_image_scope_builds_non_interactive_command(self):
+        all_images = self.queue.add(
+            "https://mp.weixin.qq.com/s/all",
+            image_scope="all",
+            max_images=20,
+        )
+        partial = self.queue.add(
+            "https://mp.weixin.qq.com/s/partial",
+            image_scope="partial",
+            max_images=8,
+        )
+
+        all_command = self.queue._task_command(all_images)
+        partial_command = self.queue._task_command(partial)
+        self.assertEqual(all_images.max_images, 0)
+        self.assertIn("none", all_command)
+        self.assertIn("0", all_command)
+        self.assertEqual(partial.max_images, 8)
+        self.assertIn("relevance", partial_command)
+        self.assertIn("8", partial_command)
+
+    def test_woshipm_defaults_to_all_images_in_command(self):
+        task = self.queue.add("https://www.woshipm.com/evaluating/6437903.html")
+
+        self.assertEqual(task.image_scope, "all")
+        self.assertEqual(task.max_images, 0)
+        self.assertIn("全部图片", task.public_dict()["image_setting"])
+
+        command = self.queue._task_command(task)
+        self.assertIn("none", command)
+        self.assertIn("0", command)
 
     def test_task_subprocess_collects_new_text_result(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -190,6 +231,43 @@ class WebApiTest(unittest.TestCase):
         response = self.client.post("/api/tasks", json={"value": "https://example.com"})
         self.assertEqual(response.status_code, 400)
         self.assertIn("暂不支持", response.get_json()["error"])
+
+    def test_wechat_image_options_are_saved_and_validated(self):
+        response = self.client.post(
+            "/api/tasks",
+            json={
+                "value": "https://mp.weixin.qq.com/s/example",
+                "image_scope": "partial",
+                "max_images": 12,
+            },
+        )
+        self.assertEqual(response.status_code, 201)
+        task = response.get_json()["task"]
+        self.assertEqual(task["image_scope"], "partial")
+        self.assertEqual(task["max_images"], 12)
+        self.assertIn("最多 12 张", task["image_setting"])
+
+        response = self.client.post(
+            "/api/tasks",
+            json={
+                "value": "https://mp.weixin.qq.com/s/example",
+                "image_scope": "partial",
+                "max_images": 0,
+            },
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("1 到 200", response.get_json()["error"])
+
+    def test_woshipm_api_defaults_to_all_images(self):
+        response = self.client.post(
+            "/api/tasks",
+            json={"value": "https://www.woshipm.com/evaluating/6437903.html"},
+        )
+        self.assertEqual(response.status_code, 201)
+        task = response.get_json()["task"]
+        self.assertEqual(task["image_scope"], "all")
+        self.assertEqual(task["max_images"], 0)
+        self.assertEqual(task["image_setting"], "全部图片")
 
     def test_reorder_api_updates_queue(self):
         first = self.client.post("/api/tasks", json={"value": "BV1xx411c7mD"}).get_json()["task"]

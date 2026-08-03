@@ -19,13 +19,15 @@ def extract_first_url(value: str) -> str:
 
 
 def detect_source(value: str) -> str:
-    """返回 wechat / douyin / bilibili / unknown。"""
+    """返回 wechat / woshipm / douyin / bilibili / unknown。"""
     raw = (value or "").strip()
     url = extract_first_url(raw)
     host = urlparse(url).hostname.lower() if url and urlparse(url).hostname else ""
 
     if host == "mp.weixin.qq.com" or host.endswith(".mp.weixin.qq.com"):
         return "wechat"
+    if host == "woshipm.com" or host.endswith(".woshipm.com"):
+        return "woshipm"
     if host == "douyin.com" or host.endswith(".douyin.com") or host.endswith(".iesdouyin.com"):
         return "douyin"
     if host in {"b23.tv", "bilibili.com", "www.bilibili.com", "m.bilibili.com"} or host.endswith(".bilibili.com"):

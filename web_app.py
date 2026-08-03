@@ -27,6 +27,7 @@ MAIN_SCRIPT = ROOT / "main.py"
 SOURCE_NAMES = {
     "bilibili": "B站",
     "wechat": "公众号",
+    "woshipm": "人人都是产品经理",
     "douyin": "抖音",
 }
 
@@ -58,10 +59,20 @@ class QueueTask:
     result_content: str = ""
     result_dir: str = ""
     error: str = ""
+    image_scope: str = ""
+    max_images: int = 0
 
     def public_dict(self) -> dict[str, Any]:
         payload = asdict(self)
         payload["display_value"] = self.value if len(self.value) <= 76 else self.value[:73] + "..."
+        if self.source in {"wechat", "woshipm"}:
+            payload["image_setting"] = (
+                "全部图片"
+                if self.image_scope == "all"
+                else f"智能筛选，最多 {self.max_images} 张"
+            )
+        else:
+            payload["image_setting"] = ""
         return payload
 
 
@@ -78,18 +89,37 @@ class SequentialQueue:
             self._worker = threading.Thread(target=self._worker_loop, name="extract-queue", daemon=True)
             self._worker.start()
 
-    def add(self, value: str) -> QueueTask:
+    def add(self, value: str, *, image_scope: str = "", max_images: int = 20) -> QueueTask:
         value = (value or "").strip()
         if not value:
             raise ValueError("请输入链接或 BV 号")
         source = detect_source(value)
         if source not in SOURCE_NAMES:
-            raise ValueError("暂不支持该内容，请输入 B站 BV号、公众号链接或抖音链接")
+            raise ValueError("暂不支持该内容，请输入 B站 BV号、公众号、人人都是产品经理或抖音链接")
+        if source in {"wechat", "woshipm"}:
+            if not image_scope:
+                image_scope = "partial" if source == "wechat" else "all"
+            image_scope = image_scope.strip().lower()
+            if image_scope not in {"all", "partial"}:
+                raise ValueError("文章图片范围必须选择全部图片或部分图片")
+            try:
+                max_images = int(max_images)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("部分图片的数量必须是整数") from exc
+            if image_scope == "partial" and not 1 <= max_images <= 200:
+                raise ValueError("部分图片的数量必须在 1 到 200 之间")
+            if image_scope == "all":
+                max_images = 0
+        else:
+            image_scope = ""
+            max_images = 0
         task = QueueTask(
             id=uuid.uuid4().hex[:10],
             value=value,
             source=source,
             source_name=SOURCE_NAMES[source],
+            image_scope=image_scope,
+            max_images=max_images,
         )
         with self._condition:
             self.tasks.append(task)
@@ -185,7 +215,7 @@ class SequentialQueue:
     def _run_task(self, task: QueueTask) -> None:
         started = time.time()
         before = self._output_snapshot(task.source)
-        command = [sys.executable, "-u", str(MAIN_SCRIPT), task.value]
+        command = self._task_command(task)
         env = os.environ.copy()
         env["PYTHONIOENCODING"] = "utf-8"
         env["PYTHONUNBUFFERED"] = "1"
@@ -258,11 +288,23 @@ class SequentialQueue:
             return any("抖音文案已保存到" in line for line in task.logs) and any(
                 "结构化信息已保存到" in line for line in task.logs
             )
-        if task.source == "wechat":
+        if task.source in {"wechat", "woshipm"}:
             return any(line.startswith("Markdown:") for line in task.logs) and any(
                 line.startswith("JSON:") for line in task.logs
             )
         return False
+
+    @staticmethod
+    def _task_command(task: QueueTask) -> list[str]:
+        command = [sys.executable, "-u", str(MAIN_SCRIPT), task.value]
+        if task.source in {"wechat", "woshipm"}:
+            command.extend([
+                "--max-images",
+                str(task.max_images),
+                "--image-filter",
+                "none" if task.image_scope == "all" else "relevance",
+            ])
+        return command
 
     def _append_log(self, task: QueueTask, line: str) -> None:
         with self._condition:
@@ -294,6 +336,11 @@ class SequentialQueue:
             current, total = int(match.group(1)), max(1, int(match.group(2)))
             stage = f"Whisper 转写 {current}/{total}"
             progress = max(progress, 68 + int(27 * current / total))
+        match = re.search(r"\[图片\].*?(\d+)/(\d+)", line)
+        if match:
+            current, total = int(match.group(1)), max(1, int(match.group(2)))
+            stage = f"分析图片 {current}/{total}"
+            progress = max(progress, 12 + int(82 * current / total))
         if "文案已保存到" in line or line.startswith("Markdown:") or "结构化信息已保存" in line:
             stage, progress = "保存结果", max(progress, 97)
         with self._condition:
@@ -304,6 +351,8 @@ class SequentialQueue:
         config = get_config()
         if source == "wechat":
             return (ROOT / config["WECHAT_OUTPUT_DIR"]).resolve() if not Path(config["WECHAT_OUTPUT_DIR"]).is_absolute() else Path(config["WECHAT_OUTPUT_DIR"])
+        if source == "woshipm":
+            return (ROOT / config["WOSHIPM_OUTPUT_DIR"]).resolve() if not Path(config["WOSHIPM_OUTPUT_DIR"]).is_absolute() else Path(config["WOSHIPM_OUTPUT_DIR"])
         if source == "douyin":
             return (ROOT / config["DOUYIN_OUTPUT_DIR"]).resolve() if not Path(config["DOUYIN_OUTPUT_DIR"]).is_absolute() else Path(config["DOUYIN_OUTPUT_DIR"])
         output = Path(config["OUTPUT_DIR"])
@@ -336,7 +385,7 @@ class SequentialQueue:
         if not changed:
             return
         primary = next((path for path in changed if path.suffix.lower() == ".txt"), None)
-        if task.source == "wechat":
+        if task.source in {"wechat", "woshipm"}:
             primary = next((path for path in changed if path.name == "article.md"), primary)
         primary = primary or next((path for path in changed if path.suffix.lower() == ".md"), changed[0])
         try:
@@ -366,7 +415,12 @@ def create_app(queue: SequentialQueue | None = None) -> Flask:
     @app.post("/api/tasks")
     def add_task():
         try:
-            task = manager.add((request.get_json(silent=True) or {}).get("value", ""))
+            data = request.get_json(silent=True) or {}
+            task = manager.add(
+                data.get("value", ""),
+                image_scope=data.get("image_scope", ""),
+                max_images=data.get("max_images", 20),
+            )
             return jsonify({"task": task.public_dict()}), 201
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400

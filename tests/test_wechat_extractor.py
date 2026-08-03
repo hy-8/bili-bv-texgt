@@ -5,7 +5,13 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from wechat_article_extractor import main, parse_article, parse_relevance_result, should_analyze_relevance
+from wechat_article_extractor import (
+    analyze_images,
+    main,
+    parse_article,
+    parse_relevance_result,
+    should_analyze_relevance,
+)
 
 
 class ParserTest(unittest.TestCase):
@@ -50,6 +56,32 @@ class ParserTest(unittest.TestCase):
 
         self.assertTrue(should_analyze_relevance(relevance, 0.55))
         self.assertEqual(relevance["suggested_action"], "analyze")
+
+    def test_zero_max_images_selects_every_image(self):
+        import tempfile
+
+        html = (ROOT / "tests" / "sample_wechat_article.html").read_text(encoding="utf-8")
+        article = parse_article(html, "https://mp.weixin.qq.com/s/example", "https://mp.weixin.qq.com/s/example")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            analyze_images(
+                article,
+                mode="always",
+                api_key="",
+                base_url="https://api.minimax.chat/v1",
+                model="MiniMax-M3",
+                max_images=0,
+                image_filter="none",
+                relevance_threshold=0.55,
+                image_input="url",
+                download_images=False,
+                out_dir=Path(temp_dir),
+                timeout=1,
+                retries=0,
+                max_image_bytes=1024,
+            )
+
+        self.assertEqual(len(article.images), 2)
+        self.assertTrue(all(image.error for image in article.images))
 
     def test_offline_main_writes_under_requested_wechat_root(self):
         import tempfile

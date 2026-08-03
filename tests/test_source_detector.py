@@ -11,6 +11,7 @@ class SourceDetectorTest(unittest.TestCase):
 
     def test_detects_wechat_and_bilibili(self):
         self.assertEqual(detect_source("https://mp.weixin.qq.com/s/example"), "wechat")
+        self.assertEqual(detect_source("https://www.woshipm.com/evaluating/6437903.html"), "woshipm")
         self.assertEqual(detect_source("BV1xx411c7mD"), "bilibili")
 
 

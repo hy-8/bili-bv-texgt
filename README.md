@@ -1,6 +1,6 @@
 # bili2text-new 📺📝
 
-一个入口处理多种内容来源：输入 B站、微信公众号或抖音链接，自动识别来源并提取可阅读文案；也可以转写本地视频。
+一个入口处理多种内容来源：输入 B站、微信公众号、人人都是产品经理或抖音链接，自动识别来源并提取可阅读文案；也可以转写本地视频。
 
 ## 支持内容
 
@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | B站 | 有字幕时直接取字幕；无字幕时下载视频并用 faster-whisper 转写 | `outputs/` |
 | 微信公众号 | 提取正文、作者、发布时间、摘要和图片列表；有 MiniMax Key 时可分析图片信息 | `outputs/公众号/` |
+| 人人都是产品经理 | 提取正文、作者、发布时间、摘要和图片列表；有 MiniMax Key 时默认全量读图 | `outputs/人人都是产品经理/` |
 | 抖音 | 下载视频并用 faster-whisper 提取视频里实际说出的内容 | `outputs/抖音/` |
 | 本地视频 | 提取音频并用 faster-whisper 转写，日语/英语可翻译为中文 | `outputs/` |
 
@@ -18,12 +19,13 @@
 - 本地网页工作台：一个输入框连续添加任务，提交后自动清空，可继续输入下一项。
 - 顺序队列：支持上移、下移和拖动排序，任何时刻只处理一个任务，避免并行占满显存。
 - 进度与结果：网页中直接查看当前阶段、完成比例、最终文案、结果文件和运行日志。
-- 一个提取入口：B站 BV号、公众号链接和抖音分享口令会自动识别来源。
+- 一个提取入口：B站 BV号、公众号、人人都是产品经理链接和抖音分享口令会自动识别来源。
 - 自动判断来源，不需要分别记住多个脚本。
 - B站支持字幕直取、多P下载、音频分割和 GPU 加速转写。
 - 公众号支持正文结构、图片 URL/Alt 信息、图片下载和可选的 MiniMax 图片理解。
+- 人人都是产品经理支持正文、作者、时间、摘要、图片列表，并默认用 MiniMax 全量分析正文图片。
 - 抖音优先使用公开分享页中的 MP4 直链下载，失败时再使用 yt-dlp/Cookie，然后做语音转写。
-- `.txt` 适合直接阅读，公众号与抖音同时保留 `.json` 结构化信息。
+- `.txt` 适合直接阅读，公众号、人人都是产品经理与抖音同时保留 `.json` 结构化信息。
 
 ## 安装
 
@@ -68,6 +70,7 @@ http://127.0.0.1:8765
 
 - `BV1xx411c7mD` 或完整 B站链接
 - `https://mp.weixin.qq.com/s/...`
+- `https://www.woshipm.com/...`
 - 抖音 App 复制出的整段分享口令（程序会自动取出其中的链接）
 
 ### 命令行模式
@@ -96,6 +99,12 @@ python main.py "https://mp.weixin.qq.com/s/..." --download-images --image-input 
 
 # 公众号：只提正文和图片列表，不调用模型
 python main.py "https://mp.weixin.qq.com/s/..." --analyze-images never
+
+# 人人都是产品经理：默认全量读图，不智能筛选
+python main.py "https://www.woshipm.com/evaluating/6437903.html"
+
+# 人人都是产品经理：只提正文和图片列表，不调用模型
+python main.py "https://www.woshipm.com/evaluating/6437903.html" --analyze-images never
 
 # 抖音：默认下载视频并提取视频中实际说出的语音文案
 python main.py "https://v.douyin.com/..."
@@ -135,6 +144,11 @@ bili2text-new/
 │   │       ├── article.md           # 正文、元信息和图片信息
 │   │       ├── article.json         # 结构化结果
 │   │       └── images/              # 使用 --download-images 时生成
+│   ├── 人人都是产品经理/
+│   │   └── 时间_文章标题/
+│   │       ├── article.md           # 正文、元信息和图片信息
+│   │       ├── article.json         # 结构化结果
+│   │       └── images/              # 使用 --download-images 时生成
 │   └── 抖音/
 │       ├── 时间_视频ID_语音文案.txt  # 视频中实际说出的内容
 │       └── 时间_视频ID_语音文案.json # 结构化元信息
@@ -163,6 +177,9 @@ SLICE_LENGTH=45
 # MINIMAX_API_KEY=sk-your_key_here
 MINIMAX_BASE_URL=https://api.minimax.chat/v1
 MINIMAX_MODEL=MiniMax-M3
+
+# 人人都是产品经理文案输出目录
+# WOSHIPM_OUTPUT_DIR=outputs/人人都是产品经理
 
 # 抖音可选；遇到登录/风控时使用
 # DOUYIN_BROWSER_COOKIES=chrome

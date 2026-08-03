@@ -20,13 +20,31 @@
     <section class="input-panel" aria-labelledby="add-title">
       <div class="input-copy">
         <h2 id="add-title">添加提取任务</h2>
-        <p>支持 B站链接或 BV号、公众号链接、抖音链接及分享口令</p>
+        <p>支持 B站链接或 BV号、公众号链接、人人都是产品经理链接、抖音链接及分享口令</p>
       </div>
       <form id="task-form" class="task-form">
         <label class="sr-only" for="task-input">输入要提取的链接或 BV号</label>
         <input id="task-input" name="value" type="text" autocomplete="off"
                placeholder="粘贴链接或输入 BV号，按 Enter 加入队列">
         <button id="add-button" class="primary-button" type="submit">加入队列</button>
+        <fieldset id="article-options" class="article-options" hidden>
+          <legend>文章图片分析范围</legend>
+          <div class="image-scope-options">
+            <label class="image-scope-choice">
+              <input type="radio" name="image-scope" value="all">
+              <span><strong>全部图片</strong><small>逐张分析文章里的所有图片</small></span>
+            </label>
+            <label class="image-scope-choice">
+              <input type="radio" name="image-scope" value="partial" checked>
+              <span><strong>部分图片</strong><small>先智能筛选，再提取有价值的内容</small></span>
+            </label>
+            <label id="image-limit" class="image-limit" for="max-images">
+              最多
+              <input id="max-images" name="max-images" type="number" min="1" max="200" value="20" inputmode="numeric">
+              张
+            </label>
+          </div>
+        </fieldset>
       </form>
       <p id="form-message" class="form-message" role="status" aria-live="polite"></p>
     </section>
